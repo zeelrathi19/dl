@@ -1,0 +1,9 @@
+# ---- Core OCR Dependencies ----
+numpy<2.0
+opencv-python==4.10.0.84
+Pillow>=10.3.0
+pytesseract==0.3.10
+
+# ---- Utility Libraries ----
+regex>=2023.12.25
+python-dateutil>=2.9.0.post0

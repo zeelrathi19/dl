@@ -1,0 +1,191 @@
+{
+  "image_path": "dl3.jpg",
+  "extracted_texts": [
+    {
+      "bbox": [
+        40,
+        12,
+        58,
+        22
+      ],
+      "text": "Issue by",
+      "original_text": "Issued by",
+      "confidence": 89.5
+    },
+    {
+      "bbox": [
+        96,
+        10,
+        104,
+        26
+      ],
+      "text": "May Pra Desh",
+      "original_text": "MADHYA PRA DESH",
+      "confidence": 75.28
+    },
+    {
+      "bbox": [
+        40,
+        0,
+        150,
+        24
+      ],
+      "text": "India Union Driving Licence",
+      "original_text": "Indlan Union Drlving Licence",
+      "confidence": 72.29
+    },
+    {
+      "bbox": [
+        117,
+        113,
+        56,
+        18
+      ],
+      "text": "Blood Group:",
+      "original_text": "Blond Gloup:",
+      "confidence": 41.82
+    },
+    {
+      "bbox": [
+        76,
+        32,
+        114,
+        24
+      ],
+      "text": "Mpo7d-2019-0361590",
+      "original_text": "Mp07D-2019-0361590",
+      "confidence": 36.64
+    },
+    {
+      "bbox": [
+        97,
+        125,
+        56,
+        18
+      ],
+      "text": "Aruhklma",
+      "original_text": "ARUHKLMA",
+      "confidence": 31.2
+    },
+    {
+      "bbox": [
+        88,
+        100,
+        42,
+        22
+      ],
+      "text": "And",
+      "original_text": "Pandly",
+      "confidence": 20.47
+    }
+  ],
+  "grouped_texts": [
+    {
+      "bbox": [
+        40,
+        0,
+        160,
+        56
+      ],
+      "text": "India Union Driving Licence Issue by May Pra Desh | Mpo7d-2019-0361590",
+      "confidence": 57.83,
+      "components": 4,
+      "component_texts": [
+        "India Union Driving Licence Issue by May Pra Desh",
+        "Mpo7d-2019-0361590"
+      ],
+      "line_count": 2
+    },
+    {
+      "bbox": [
+        88,
+        100,
+        85,
+        43
+      ],
+      "text": "And Blood Group: | Aruhklma",
+      "confidence": 31.17,
+      "components": 3,
+      "component_texts": [
+        "And Blood Group:",
+        "Aruhklma"
+      ],
+      "line_count": 2
+    }
+  ],
+  "structured_fields": {
+    "name": "Blond Gloup:",
+    "dob": null,
+    "driving_license_number": "MP07D-2019-0361590"
+  },
+  "total_text_regions": 7,
+  "total_grouped_fields": 2,
+  "preprocessing_method": "sharpened_region_based",
+  "psm_mode": "multiple",
+  "upscale_factor": 2.0,
+  "region_based_extraction": true,
+  "regions_detected": 6,
+  "region_results": [
+    {
+      "region_id": 0,
+      "bbox": [
+        45,
+        15,
+        150,
+        16
+      ],
+      "texts_found": 0
+    },
+    {
+      "region_id": 1,
+      "bbox": [
+        45,
+        3,
+        140,
+        14
+      ],
+      "texts_found": 1
+    },
+    {
+      "region_id": 2,
+      "bbox": [
+        81,
+        37,
+        104,
+        14
+      ],
+      "texts_found": 0
+    },
+    {
+      "region_id": 3,
+      "bbox": [
+        93,
+        105,
+        32,
+        12
+      ],
+      "texts_found": 1
+    },
+    {
+      "region_id": 4,
+      "bbox": [
+        122,
+        118,
+        46,
+        8
+      ],
+      "texts_found": 0
+    },
+    {
+      "region_id": 5,
+      "bbox": [
+        102,
+        130,
+        46,
+        8
+      ],
+      "texts_found": 0
+    }
+  ],
+  "text_regions_image": "output/debug/dl3_text_regions.jpg"
+}

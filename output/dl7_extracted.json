@@ -1,0 +1,380 @@
+{
+  "image_path": "dl7.jpeg",
+  "extracted_texts": [
+    {
+      "bbox": [
+        526,
+        271,
+        466,
+        118
+      ],
+      "text": "Driving Licence",
+      "original_text": "Driving Licence",
+      "confidence": 99.95
+    },
+    {
+      "bbox": [
+        332,
+        562,
+        246,
+        60
+      ],
+      "text": "03/04/200",
+      "original_text": "03/04/200+",
+      "confidence": 99.63
+    },
+    {
+      "bbox": [
+        213,
+        823,
+        124,
+        58
+      ],
+      "text": "Ram",
+      "original_text": "RAM",
+      "confidence": 92.97
+    },
+    {
+      "bbox": [
+        163,
+        921,
+        50,
+        38
+      ],
+      "text": "4",
+      "original_text": "4",
+      "confidence": 82.63
+    },
+    {
+      "bbox": [
+        36,
+        912,
+        136,
+        52
+      ],
+      "text": "A",
+      "original_text": "A",
+      "confidence": 79.68
+    },
+    {
+      "bbox": [
+        21,
+        825,
+        188,
+        62
+      ],
+      "text": "Khetr",
+      "original_text": "KHETR",
+      "confidence": 78.87
+    },
+    {
+      "bbox": [
+        569,
+        911,
+        46,
+        42
+      ],
+      "text": "0",
+      "original_text": "0",
+      "confidence": 77.77
+    },
+    {
+      "bbox": [
+        664,
+        576,
+        241,
+        63
+      ],
+      "text": "24/08/2026",
+      "original_text": "24/08/2026",
+      "confidence": 77.16
+    },
+    {
+      "bbox": [
+        22,
+        990,
+        169,
+        63
+      ],
+      "text": "Gulla",
+      "original_text": "GULLA",
+      "confidence": 74.75
+    },
+    {
+      "bbox": [
+        328,
+        706,
+        249,
+        61
+      ],
+      "text": "25/11/1978",
+      "original_text": "25/11/1978",
+      "confidence": 72.59
+    },
+    {
+      "bbox": [
+        674,
+        623,
+        196,
+        49
+      ],
+      "text": "Group",
+      "original_text": "BloodGroup",
+      "confidence": 70.27
+    },
+    {
+      "bbox": [
+        271,
+        411,
+        152,
+        62
+      ],
+      "text": "Rjo4",
+      "original_text": "RJ04",
+      "confidence": 53.47
+    },
+    {
+      "bbox": [
+        439,
+        403,
+        393,
+        75
+      ],
+      "text": "20010035286",
+      "original_text": "20010035286",
+      "confidence": 52.96
+    },
+    {
+      "bbox": [
+        660,
+        529,
+        241,
+        62
+      ],
+      "text": "02/0412031",
+      "original_text": "\"02/0412031",
+      "confidence": 52.48
+    },
+    {
+      "bbox": [
+        249,
+        305,
+        302,
+        70
+      ],
+      "text": "Union Of India",
+      "original_text": "UNion OF India",
+      "confidence": 48.54
+    },
+    {
+      "bbox": [
+        338,
+        518,
+        266,
+        48
+      ],
+      "text": "Date o( Birth Issue",
+      "original_text": "Date o( First Iscue",
+      "confidence": 47.49
+    },
+    {
+      "bbox": [
+        209,
+        921,
+        62,
+        38
+      ],
+      "text": "23",
+      "original_text": "23",
+      "confidence": 39.58
+    },
+    {
+      "bbox": [
+        111,
+        763,
+        102,
+        40
+      ],
+      "text": "And",
+      "original_text": "Nan",
+      "confidence": 38.81
+    },
+    {
+      "bbox": [
+        338,
+        658,
+        200,
+        52
+      ],
+      "text": "Date of Birth",
+      "original_text": "Dite of Blrth",
+      "confidence": 31.45
+    }
+  ],
+  "grouped_texts": [
+    {
+      "bbox": [
+        249,
+        271,
+        743,
+        496
+      ],
+      "text": "Union Of India Driving Licence | Rjo4 20010035286 | Date o( Birth Issue 02/0412031 | 03/04/200 24/08/2026 | Group | Date of Birth | 25/11/1978",
+      "confidence": 62.88,
+      "components": 11,
+      "component_texts": [
+        "Union Of India Driving Licence",
+        "Rjo4 20010035286",
+        "Date o( Birth Issue 02/0412031",
+        "03/04/200 24/08/2026",
+        "Group",
+        "Date of Birth",
+        "25/11/1978"
+      ],
+      "line_count": 7
+    },
+    {
+      "bbox": [
+        22,
+        763,
+        191,
+        290
+      ],
+      "text": "And | Khetr Ram | A 4 23 0 | Gulla",
+      "confidence": 67.35,
+      "components": 8,
+      "component_texts": [
+        "And",
+        "Khetr Ram",
+        "A 4 23 0",
+        "Gulla"
+      ],
+      "line_count": 4
+    }
+  ],
+  "structured_fields": {
+    "name": "Ram",
+    "dob": "25-11-1978",
+    "driving_license_number": "RJ0420010035286"
+  },
+  "total_text_regions": 19,
+  "total_grouped_fields": 2,
+  "preprocessing_method": "sharpened_region_based",
+  "psm_mode": "multiple",
+  "upscale_factor": 2.0,
+  "region_based_extraction": true,
+  "regions_detected": 11,
+  "region_results": [
+    {
+      "region_id": 0,
+      "bbox": [
+        254,
+        276,
+        733,
+        108
+      ],
+      "texts_found": 0
+    },
+    {
+      "region_id": 1,
+      "bbox": [
+        337,
+        567,
+        565,
+        68
+      ],
+      "texts_found": 2
+    },
+    {
+      "region_id": 2,
+      "bbox": [
+        275,
+        408,
+        552,
+        65
+      ],
+      "texts_found": 0
+    },
+    {
+      "region_id": 3,
+      "bbox": [
+        343,
+        523,
+        553,
+        63
+      ],
+      "texts_found": 2
+    },
+    {
+      "region_id": 4,
+      "bbox": [
+        41,
+        916,
+        569,
+        43
+      ],
+      "texts_found": 2
+    },
+    {
+      "region_id": 5,
+      "bbox": [
+        26,
+        828,
+        306,
+        54
+      ],
+      "texts_found": 0
+    },
+    {
+      "region_id": 6,
+      "bbox": [
+        333,
+        711,
+        239,
+        51
+      ],
+      "texts_found": 0
+    },
+    {
+      "region_id": 7,
+      "bbox": [
+        25,
+        989,
+        163,
+        61
+      ],
+      "texts_found": 0
+    },
+    {
+      "region_id": 8,
+      "bbox": [
+        343,
+        663,
+        190,
+        42
+      ],
+      "texts_found": 0
+    },
+    {
+      "region_id": 9,
+      "bbox": [
+        679,
+        628,
+        186,
+        39
+      ],
+      "texts_found": 0
+    },
+    {
+      "region_id": 10,
+      "bbox": [
+        116,
+        768,
+        92,
+        30
+      ],
+      "texts_found": 0
+    }
+  ],
+  "text_regions_image": "output/debug/dl7_text_regions.jpg"
+}

@@ -1,0 +1,355 @@
+{
+  "image_path": "dl5.jpeg",
+  "extracted_texts": [
+    {
+      "bbox": [
+        150,
+        386,
+        73,
+        37
+      ],
+      "text": "Name",
+      "original_text": "Name",
+      "confidence": 100.0
+    },
+    {
+      "bbox": [
+        151,
+        531,
+        248,
+        42
+      ],
+      "text": "Venkatachalam",
+      "original_text": "VENKATACHALAM",
+      "confidence": 99.99
+    },
+    {
+      "bbox": [
+        385,
+        85,
+        136,
+        65
+      ],
+      "text": "Driving",
+      "original_text": "Driving",
+      "confidence": 99.98
+    },
+    {
+      "bbox": [
+        150,
+        423,
+        266,
+        40
+      ],
+      "text": "Ramachandhiran",
+      "original_text": "RAMACHANDHIRAN",
+      "confidence": 99.85
+    },
+    {
+      "bbox": [
+        351,
+        287,
+        132,
+        36
+      ],
+      "text": "20-03-2018",
+      "original_text": "20-03-2018",
+      "confidence": 99.39
+    },
+    {
+      "bbox": [
+        278,
+        161,
+        392,
+        51
+      ],
+      "text": "Tns4 20080003680",
+      "original_text": "TN54 20080003680",
+      "confidence": 97.43
+    },
+    {
+      "bbox": [
+        349,
+        387,
+        138,
+        36
+      ],
+      "text": "03-10-1983",
+      "original_text": "03-10-1983",
+      "confidence": 97.42
+    },
+    {
+      "bbox": [
+        349,
+        245,
+        138,
+        36
+      ],
+      "text": "Date of Issue",
+      "original_text": "Date of Issue",
+      "confidence": 97.22
+    },
+    {
+      "bbox": [
+        580,
+        286,
+        130,
+        36
+      ],
+      "text": "19-03-2028",
+      "original_text": "19-03-2028",
+      "confidence": 95.85
+    },
+    {
+      "bbox": [
+        197,
+        101,
+        200,
+        40
+      ],
+      "text": "Union Of India",
+      "original_text": "UNION OF INDIA",
+      "confidence": 95.62
+    },
+    {
+      "bbox": [
+        347,
+        355,
+        138,
+        36
+      ],
+      "text": "Date of Birth",
+      "original_text": "Date of Birth",
+      "confidence": 89.12
+    },
+    {
+      "bbox": [
+        585,
+        319,
+        128,
+        36
+      ],
+      "text": "07-03-2028",
+      "original_text": "07-03-2028",
+      "confidence": 88.4
+    },
+    {
+      "bbox": [
+        587,
+        245,
+        94,
+        36
+      ],
+      "text": "Validity Till",
+      "original_text": "Valld Till",
+      "confidence": 83.14
+    },
+    {
+      "bbox": [
+        507,
+        85,
+        345,
+        62
+      ],
+      "text": "Licence (April Nadu)",
+      "original_text": "Licence (Tamil Nadu)",
+      "confidence": 79.77
+    },
+    {
+      "bbox": [
+        231,
+        161,
+        48,
+        34
+      ],
+      "text": "No:",
+      "original_text": "No:",
+      "confidence": 79.01
+    },
+    {
+      "bbox": [
+        149,
+        487,
+        226,
+        38
+      ],
+      "text": "Son/Daughter/ Wife of",
+      "original_text": "Son/Daughter/ Wife of",
+      "confidence": 76.67
+    },
+    {
+      "bbox": [
+        389,
+        87,
+        463,
+        63
+      ],
+      "text": "Driving Licence (April Nadu)",
+      "original_text": "Driving Licence (Tamil Nadu)",
+      "confidence": 71.87
+    },
+    {
+      "bbox": [
+        189,
+        161,
+        50,
+        34
+      ],
+      "text": "Idl",
+      "original_text": "IDL",
+      "confidence": 53.66
+    },
+    {
+      "bbox": [
+        569,
+        357,
+        138,
+        36
+      ],
+      "text": "Blood Creun",
+      "original_text": "Blogd Creun",
+      "confidence": 37.38
+    }
+  ],
+  "grouped_texts": [
+    {
+      "bbox": [
+        151,
+        85,
+        701,
+        488
+      ],
+      "text": "Union Of India Driving Driving Licence (April Nadu) Licence (April Nadu) | Idl No: Tns4 20080003680 | Date of Issue Validity Till | 20-03-2018 19-03-2028 | 07-03-2028 | Date of Birth Blood Creun | Name 03-10-1983 | Ramachandhiran | Son/Daughter/ Wife of | Venkatachalam",
+      "confidence": 87.82,
+      "components": 19,
+      "component_texts": [
+        "Union Of India Driving Driving Licence (April Nadu) Licence (April Nadu)",
+        "Idl No: Tns4 20080003680",
+        "Date of Issue Validity Till",
+        "20-03-2018 19-03-2028",
+        "07-03-2028",
+        "Date of Birth Blood Creun",
+        "Name 03-10-1983",
+        "Ramachandhiran",
+        "Son/Daughter/ Wife of",
+        "Venkatachalam"
+      ],
+      "line_count": 10
+    }
+  ],
+  "structured_fields": {
+    "name": "Ramachandhiran",
+    "dob": "03-10-1983",
+    "driving_license_number": "TN5420080003680"
+  },
+  "total_text_regions": 19,
+  "total_grouped_fields": 1,
+  "preprocessing_method": "sharpened_region_based",
+  "psm_mode": "multiple",
+  "upscale_factor": 2.0,
+  "region_based_extraction": true,
+  "regions_detected": 10,
+  "region_results": [
+    {
+      "region_id": 0,
+      "bbox": [
+        202,
+        90,
+        645,
+        55
+      ],
+      "texts_found": 0
+    },
+    {
+      "region_id": 1,
+      "bbox": [
+        194,
+        165,
+        471,
+        42
+      ],
+      "texts_found": 0
+    },
+    {
+      "region_id": 2,
+      "bbox": [
+        353,
+        289,
+        355,
+        33
+      ],
+      "texts_found": 1
+    },
+    {
+      "region_id": 3,
+      "bbox": [
+        351,
+        359,
+        351,
+        29
+      ],
+      "texts_found": 0
+    },
+    {
+      "region_id": 4,
+      "bbox": [
+        155,
+        391,
+        329,
+        29
+      ],
+      "texts_found": 0
+    },
+    {
+      "region_id": 5,
+      "bbox": [
+        155,
+        425,
+        258,
+        36
+      ],
+      "texts_found": 0
+    },
+    {
+      "region_id": 6,
+      "bbox": [
+        155,
+        535,
+        240,
+        36
+      ],
+      "texts_found": 0
+    },
+    {
+      "region_id": 7,
+      "bbox": [
+        354,
+        250,
+        322,
+        26
+      ],
+      "texts_found": 0
+    },
+    {
+      "region_id": 8,
+      "bbox": [
+        154,
+        492,
+        216,
+        28
+      ],
+      "texts_found": 0
+    },
+    {
+      "region_id": 9,
+      "bbox": [
+        590,
+        324,
+        118,
+        26
+      ],
+      "texts_found": 0
+    }
+  ],
+  "text_regions_image": "output/debug/dl5_text_regions.jpg"
+}

@@ -1,0 +1,392 @@
+{
+  "image_path": "dl1.jpg",
+  "extracted_texts": [
+    {
+      "bbox": [
+        208,
+        40,
+        119,
+        39
+      ],
+      "text": "30003278",
+      "original_text": "30003278",
+      "confidence": 100.0
+    },
+    {
+      "bbox": [
+        138,
+        112,
+        86,
+        28
+      ],
+      "text": "23/09/2013",
+      "original_text": "23/09/2013",
+      "confidence": 99.98
+    },
+    {
+      "bbox": [
+        210,
+        0,
+        188,
+        54
+      ],
+      "text": "Driving Licence",
+      "original_text": "Driving Licence",
+      "confidence": 99.96
+    },
+    {
+      "bbox": [
+        28,
+        208,
+        86,
+        30
+      ],
+      "text": "Ashraf",
+      "original_text": "ASHRAF",
+      "confidence": 99.95
+    },
+    {
+      "bbox": [
+        110,
+        208,
+        40,
+        30
+      ],
+      "text": "Ali",
+      "original_text": "ALI",
+      "confidence": 99.87
+    },
+    {
+      "bbox": [
+        172,
+        44,
+        52,
+        30
+      ],
+      "text": "201",
+      "original_text": "201",
+      "confidence": 99.52
+    },
+    {
+      "bbox": [
+        26,
+        264,
+        132,
+        30
+      ],
+      "text": "Mohammed Ali",
+      "original_text": "MOHAMMED ALI",
+      "confidence": 99.08
+    },
+    {
+      "bbox": [
+        244,
+        100,
+        108,
+        28
+      ],
+      "text": "022/09/2033",
+      "original_text": "022/09/2033",
+      "confidence": 98.61
+    },
+    {
+      "bbox": [
+        138,
+        164,
+        86,
+        26
+      ],
+      "text": "20/12/1987",
+      "original_text": "20/12/1987",
+      "confidence": 97.82
+    },
+    {
+      "bbox": [
+        108,
+        12,
+        116,
+        30
+      ],
+      "text": "Union Of India",
+      "original_text": "UNION OF INDIA",
+      "confidence": 96.95
+    },
+    {
+      "bbox": [
+        168,
+        39,
+        161,
+        40
+      ],
+      "text": "20.130003278",
+      "original_text": "20.130003278",
+      "confidence": 91.0
+    },
+    {
+      "bbox": [
+        107,
+        41,
+        66,
+        34
+      ],
+      "text": "Anoi",
+      "original_text": "ANO1",
+      "confidence": 70.62
+    },
+    {
+      "bbox": [
+        264,
+        156,
+        32,
+        24
+      ],
+      "text": "Date",
+      "original_text": "At",
+      "confidence": 60.1
+    },
+    {
+      "bbox": [
+        58,
+        182,
+        44,
+        24
+      ],
+      "text": "Name",
+      "original_text": "Nore",
+      "confidence": 55.26
+    },
+    {
+      "bbox": [
+        126,
+        240,
+        138,
+        26
+      ],
+      "text": "/ Sondaughter/Wife of",
+      "original_text": "/ SorDaughter/Wife of",
+      "confidence": 44.89
+    },
+    {
+      "bbox": [
+        138,
+        100,
+        40,
+        24
+      ],
+      "text": "Date",
+      "original_text": "Daze",
+      "confidence": 44.06
+    },
+    {
+      "bbox": [
+        148,
+        152,
+        72,
+        24
+      ],
+      "text": "date 0f Birth",
+      "original_text": "ate 0f Birh",
+      "confidence": 39.79
+    },
+    {
+      "bbox": [
+        264,
+        142,
+        80,
+        24
+      ],
+      "text": "Blood Group",
+      "original_text": "Bluod Group",
+      "confidence": 39.02
+    }
+  ],
+  "grouped_texts": [
+    {
+      "bbox": [
+        107,
+        0,
+        291,
+        190
+      ],
+      "text": "Anoi Union Of India 20.130003278 201 30003278 Driving Licence | Date 23/09/2013 022/09/2033 | date 0f Birth Blood Group Date | 20/12/1987",
+      "confidence": 79.5,
+      "components": 13,
+      "component_texts": [
+        "Anoi Union Of India 20.130003278 201 30003278 Driving Licence",
+        "Date 23/09/2013 022/09/2033",
+        "date 0f Birth Blood Group Date",
+        "20/12/1987"
+      ],
+      "line_count": 4
+    },
+    {
+      "bbox": [
+        28,
+        182,
+        122,
+        56
+      ],
+      "text": "Name | Ashraf Ali",
+      "confidence": 77.58,
+      "components": 3,
+      "component_texts": [
+        "Name",
+        "Ashraf Ali"
+      ],
+      "line_count": 2
+    },
+    {
+      "bbox": [
+        126,
+        240,
+        138,
+        26
+      ],
+      "text": "/ Sondaughter/Wife of",
+      "confidence": 44.89,
+      "components": 1,
+      "component_texts": [
+        "/ Sondaughter/Wife of"
+      ]
+    },
+    {
+      "bbox": [
+        26,
+        264,
+        132,
+        30
+      ],
+      "text": "Mohammed Ali",
+      "confidence": 99.08,
+      "components": 1,
+      "component_texts": [
+        "Mohammed Ali"
+      ]
+    }
+  ],
+  "structured_fields": {
+    "name": "Ashraf Ali",
+    "dob": "20-12-1987",
+    "driving_license_number": "AN0120130003278"
+  },
+  "total_text_regions": 18,
+  "total_grouped_fields": 4,
+  "preprocessing_method": "sharpened_region_based",
+  "psm_mode": "multiple",
+  "upscale_factor": 2.0,
+  "region_based_extraction": true,
+  "regions_detected": 11,
+  "region_results": [
+    {
+      "region_id": 0,
+      "bbox": [
+        113,
+        4,
+        280,
+        44
+      ],
+      "texts_found": 3
+    },
+    {
+      "region_id": 1,
+      "bbox": [
+        112,
+        44,
+        212,
+        30
+      ],
+      "texts_found": 1
+    },
+    {
+      "region_id": 2,
+      "bbox": [
+        143,
+        105,
+        204,
+        18
+      ],
+      "texts_found": 0
+    },
+    {
+      "region_id": 3,
+      "bbox": [
+        31,
+        209,
+        117,
+        28
+      ],
+      "texts_found": 0
+    },
+    {
+      "region_id": 4,
+      "bbox": [
+        32,
+        268,
+        122,
+        24
+      ],
+      "texts_found": 0
+    },
+    {
+      "region_id": 5,
+      "bbox": [
+        153,
+        157,
+        138,
+        18
+      ],
+      "texts_found": 0
+    },
+    {
+      "region_id": 6,
+      "bbox": [
+        131,
+        245,
+        128,
+        16
+      ],
+      "texts_found": 0
+    },
+    {
+      "region_id": 7,
+      "bbox": [
+        141,
+        115,
+        76,
+        20
+      ],
+      "texts_found": 0
+    },
+    {
+      "region_id": 8,
+      "bbox": [
+        143,
+        169,
+        76,
+        16
+      ],
+      "texts_found": 0
+    },
+    {
+      "region_id": 9,
+      "bbox": [
+        269,
+        147,
+        70,
+        14
+      ],
+      "texts_found": 0
+    },
+    {
+      "region_id": 10,
+      "bbox": [
+        63,
+        187,
+        34,
+        14
+      ],
+      "texts_found": 0
+    }
+  ],
+  "text_regions_image": "output/debug/dl1_text_regions.jpg"
+}
