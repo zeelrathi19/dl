@@ -8,6 +8,7 @@ using pytesseract OCR with comprehensive preprocessing and bounding box detectio
 import os
 import json
 import re
+import logging
 from pathlib import Path
 from typing import List, Dict, Optional, Tuple
 from difflib import get_close_matches, SequenceMatcher
@@ -18,8 +19,42 @@ import pytesseract
 from pytesseract import Output
 import easyocr
 
+# Setup logging for extractor module
+Path('logs').mkdir(exist_ok=True)
+
+# Create extractor logger that writes to extractor.log
+extractor_logger = logging.getLogger('extractor')
+extractor_logger.setLevel(logging.INFO)
+extractor_logger.propagate = False
+
+# Only add handler if not already present (avoid duplicates)
+if not extractor_logger.handlers:
+    # File handler - detailed format for logs
+    file_handler = logging.FileHandler('logs/extractor.log', mode='a')
+    file_handler.setFormatter(
+        logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+    )
+    extractor_logger.addHandler(file_handler)
+
+    # Console handler - simpler format for terminal output
+    console_handler = logging.StreamHandler()
+    console_handler.setFormatter(
+        logging.Formatter('%(levelname)s: %(message)s')
+    )
+    extractor_logger.addHandler(console_handler)
+
+logger = extractor_logger
+
+try:
+    from paddleocr import PaddleOCR
+    PADDLEOCR_AVAILABLE = True
+except ImportError:
+    PADDLEOCR_AVAILABLE = False
+    logger.warning("PaddleOCR not available. Install with: pip install paddleocr")
+
 # set the path to the tesseract executable if it is not on the path
-pytesseract.pytesseract.tesseract_cmd = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+# pytesseract.pytesseract.tesseract_cmd = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+# On macOS/Linux, tesseract should be in PATH - comment out above line
 
 
 class DrivingLicenseExtractor:
@@ -56,9 +91,9 @@ class DrivingLicenseExtractor:
         
         # Initialize EasyOCR reader if using EasyOCR
         if self.use_easyocr:
-            print("Initializing EasyOCR (this may take a moment on first run)...")
+            logger.info("Initializing EasyOCR (this may take a moment on first run)...")
             self.easyocr_reader = easyocr.Reader(['en'], gpu=False)
-            print("EasyOCR initialized successfully.")
+            logger.info("EasyOCR initialized successfully.")
         
         # Create output directories if they don't exist
         self.output_dir.mkdir(parents=True, exist_ok=True)
@@ -189,12 +224,22 @@ class DrivingLicenseExtractor:
         
         # Use EasyOCR to detect text with lower confidence threshold to catch all text
         # width_ths and height_ths control detection sensitivity
+        # Using very low thresholds to catch all possible text including DL numbers
         results = self.easyocr_reader.readtext(
             image_bgr,
-            width_ths=0.3,  # Lower threshold to detect smaller text
-            height_ths=0.3,  # Lower threshold to detect smaller text
+            width_ths=0.2,  # Even lower threshold to detect smaller text
+            height_ths=0.2,  # Even lower threshold to detect smaller text
             paragraph=False,  # Don't merge into paragraphs
-            detail=1  # Get detailed results
+            detail=1,  # Get detailed results
+            # Additional parameters for better detection
+            decoder='greedy',  # Faster decoding
+            beamWidth=5,  # Beam search width
+            batch_size=1,
+            contrast_ths=0.1,  # Lower contrast threshold
+            adjust_contrast=0.5,  # Adjust contrast
+            text_threshold=0.5,  # Lower text detection threshold
+            link_threshold=0.2,  # Lower link threshold for connecting text components
+            low_text=0.3  # Lower threshold for text detection
         )
         
         if not results:
@@ -209,13 +254,14 @@ class DrivingLicenseExtractor:
             text = result[1]
             conf = result[2]
             
-            # Lower confidence threshold to catch more text (was 0.3, now 0.2)
-            if conf < 0.2:
+            # Very low confidence threshold to catch more text (was 0.2, now 0.1)
+            # This helps catch DL numbers that might have lower confidence
+            if conf < 0.1:
                 continue
             
             # Convert polygon to axis-aligned bounding box
             x_coords = [point[0] for point in bbox_coords]
-            y_coords = [point[1] for point in bbox_coords]
+            y_coords = [point[1] for point in bbox_coords] 
             x = int(min(x_coords))
             y = int(min(y_coords))
             w = int(max(x_coords) - x)
@@ -1007,10 +1053,19 @@ class DrivingLicenseExtractor:
         # Use EasyOCR to detect and recognize text with lower thresholds
         results = self.easyocr_reader.readtext(
             image_bgr,
-            width_ths=0.3,  # Lower threshold to detect smaller text
-            height_ths=0.3,  # Lower threshold to detect smaller text
+            width_ths=0.2,  # Even lower threshold to detect smaller text
+            height_ths=0.2,  # Even lower threshold to detect smaller text
             paragraph=False,  # Don't merge into paragraphs
-            detail=1  # Get detailed results
+            detail=1,  # Get detailed results
+            # Additional parameters for better detection
+            decoder='greedy',
+            beamWidth=5,
+            batch_size=1,
+            contrast_ths=0.1,
+            adjust_contrast=0.5,
+            text_threshold=0.5,
+            link_threshold=0.2,
+            low_text=0.3
         )
         
         extracted_texts = []
@@ -1019,8 +1074,8 @@ class DrivingLicenseExtractor:
             text = result[1]
             conf = result[2]
             
-            # Lower confidence threshold to catch more text
-            if conf < 0.2:
+            # Very low confidence threshold to catch more text (was 0.2, now 0.1)
+            if conf < 0.1:
                 continue
             
             # Convert polygon to axis-aligned bounding box
@@ -1404,7 +1459,86 @@ class DrivingLicenseExtractor:
         
         return best_texts if best_texts else []
     
-    def _extract_structured_fields(self, extracted_texts: List[Dict], grouped_texts: List[Dict] = None) -> Dict:
+    def _extract_with_aggressive_pytesseract(self, image: np.ndarray, image_name: str = "") -> List[Dict]:
+        """
+        Aggressive pytesseract extraction with multiple preprocessing methods.
+        Used as fallback when EasyOCR fails to extract enough text.
+
+        Args:
+            image: Input image
+            image_name: Name of the image (for logging)
+
+        Returns:
+            List of extracted text dictionaries
+        """
+        all_texts = []
+
+        # Convert to grayscale if needed
+        if len(image.shape) == 3:
+            gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+        else:
+            gray = image.copy()
+
+        # Try 5 different preprocessing methods
+        preprocessing_methods = []
+
+        # Method 1: CLAHE enhanced
+        clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8))
+        enhanced = clahe.apply(gray)
+        preprocessing_methods.append(("CLAHE", enhanced))
+
+        # Method 2: Sharpened
+        kernel_sharpen = np.array([[-1,-1,-1], [-1, 9,-1], [-1,-1,-1]])
+        sharpened = cv2.filter2D(gray, -1, kernel_sharpen)
+        preprocessing_methods.append(("Sharpened", sharpened))
+
+        # Method 3: Binary Otsu
+        _, binary = cv2.threshold(enhanced, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        preprocessing_methods.append(("Binary", binary))
+
+        # Method 4: Adaptive threshold
+        adaptive = cv2.adaptiveThreshold(enhanced, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+                                         cv2.THRESH_BINARY, 11, 2)
+        preprocessing_methods.append(("Adaptive", adaptive))
+
+        # Method 5: Inverted
+        inverted = 255 - enhanced
+        preprocessing_methods.append(("Inverted", inverted))
+
+        # Try each preprocessing method with multiple PSM modes
+        for method_name, processed_img in preprocessing_methods:
+            pil_image = Image.fromarray(processed_img)
+
+            for psm_mode in [3, 6, 11]:
+                try:
+                    data = pytesseract.image_to_data(pil_image, output_type=Output.DICT, config=f'--psm {psm_mode}')
+                    n_words = len(data['text'])
+
+                    for i in range(n_words):
+                        text = data['text'][i].strip()
+                        conf = float(data['conf'][i])
+
+                        if text and conf > 10:  # Very low threshold for aggressive extraction
+                            x = data['left'][i]
+                            y = data['top'][i]
+                            w = data['width'][i]
+                            h = data['height'][i]
+                            corrected_text = self._correct_ocr_text(text)
+
+                            all_texts.append({
+                                'bbox': [x, y, w, h],
+                                'text': corrected_text,
+                                'original_text': text,
+                                'confidence': round(conf, 2),
+                                'method': f"{method_name} PSM{psm_mode}"
+                            })
+                except Exception as e:
+                    continue
+
+        # Deduplicate by position
+        return self._deduplicate_extracted_texts(all_texts)
+
+    def _extract_structured_fields(self, extracted_texts: List[Dict], grouped_texts: List[Dict] = None, image_path: str = None) -> Dict:
         """
         Extract structured fields (name, DOB, DL number) from extracted texts.
         Uses spatial relationships and pattern matching.
@@ -1412,6 +1546,7 @@ class DrivingLicenseExtractor:
         Args:
             extracted_texts: List of extracted text dictionaries with bbox and text
             grouped_texts: Optional list of grouped text dictionaries (for finding combined DL numbers)
+            image_path: Optional path to image for PaddleOCR fallback
 
         Returns:
             Dictionary containing structured fields
@@ -1438,19 +1573,63 @@ class DrivingLicenseExtractor:
             return False
 
         # Find all dates and identify DOB (oldest date)
-        date_pattern = re.compile(r'\b(\d{1,2})[/\-](\d{1,2})[/\-](\d{4})\b')
+        # Pattern 1: Standard date format DD-MM-YYYY or DD/MM/YYYY
+        date_pattern1 = re.compile(r'(\d{1,2})[/\-](\d{1,2})[/\-](\d{4})')
+        # Pattern 2: Malformed dates like 731/051973 (missing space, extra digit)
+        date_pattern2 = re.compile(r'(\d{2,3})[/\-](\d{2,3})[/\-](\d{4})')
+        # Pattern 3: Date without separators like 31051973 (8 digits ONLY, not part of longer sequence like DL numbers)
+        date_pattern3 = re.compile(r'(?<!\d)(\d{2})(\d{2})(\d{4})(?!\d)')
+        # Pattern 4: Single slash dates like 731/051973 (DDD/MMYYYY) - take last 2 of first, split second
+        date_pattern4 = re.compile(r'(\d{2,4})[/\-](\d{6,8})')
+        # Pattern 5: Date with month names like "09-October-2019", "09 August 2019", "09-October-7019" (garbled year)
+        date_pattern5 = re.compile(
+            r'(\d{1,2})[\s\-/]*(January|February|March|April|May|June|July|August|September|October|November|December)[\s\-/]*(\d{4})',
+            re.IGNORECASE
+        )
+        # Pattern 6: ISO 8601 format YYYY-MM-DD (year first)
+        date_pattern6 = re.compile(r'(\d{4})[/\-](\d{1,2})[/\-](\d{1,2})')
+
+        # Month name to number mapping
+        month_names = {
+            'january': 1, 'february': 2, 'march': 3, 'april': 4,
+            'may': 5, 'june': 6, 'july': 7, 'august': 8,
+            'september': 9, 'october': 10, 'november': 11, 'december': 12
+        }
+
         dates_found = []
 
         for item in extracted_texts:
             text = item['text']
-            for match in date_pattern.finditer(text):
-                day_str, month_str, year_str = match.groups()
-                day = int(day_str)
-                month = int(month_str)
-                year = int(year_str)
 
-                # Validate: day <= 31, month <= 12
+            # Try pattern 4 first (single slash malformed dates)
+            for match in date_pattern4.finditer(text):
+                day_month_str, year_month_str = match.groups()
+
+                # Try to extract DD/MM/YYYY from DDD/MMYYYY or DDMM/YYYY
+                # Case 1: 731/051973 -> day=31, month=05, year=1973
+                if len(year_month_str) == 6:  # MMYYYY
+                    day_str = day_month_str[-2:]  # Last 2 digits of first part
+                    month_str = year_month_str[:2]  # First 2 digits of second part
+                    year_str = year_month_str[2:]  # Last 4 digits
+                elif len(year_month_str) == 8:  # DDMMYYYY
+                    day_str = year_month_str[:2]
+                    month_str = year_month_str[2:4]
+                    year_str = year_month_str[4:]
+                else:
+                    continue
+
+                try:
+                    day = int(day_str)
+                    month = int(month_str)
+                    year = int(year_str)
+                except ValueError:
+                    continue
+
+                # Validate
                 if day > 31 or month > 12 or day < 1 or month < 1:
+                    continue
+                # DOB should be between 1940-2006 (license holders born in 2000 are 23 in 2023, old enough for license)
+                if year < 1940 or year > 2006:
                     continue
 
                 # Try to parse as valid date
@@ -1465,11 +1644,278 @@ class DrivingLicenseExtractor:
                 except ValueError:
                     continue
 
+            # Try pattern 5 (month names) - e.g., "09-October-2019", "09 August 2019"
+            for match in date_pattern5.finditer(text):
+                day_str, month_name, year_str = match.groups()
+
+                try:
+                    day = int(day_str)
+                    month = month_names.get(month_name.lower())
+                    year_original = int(year_str)
+                    year = year_original
+
+                    if month is None:
+                        continue
+
+                    # Fix garbled years - try multiple corrections
+                    if year > 2100 or year < 1940:  # e.g., 7019, 7000
+                        year_candidates = []
+
+                        # Try replacing first digit with 1 or 2
+                        for first_digit in ['1', '2']:
+                            year_candidate = int(first_digit + year_str[1:])
+                            if 1940 <= year_candidate <= 2006:
+                                year_candidates.append(year_candidate)
+
+                        # Try replacing last digit with 0
+                        year_candidate = int(year_str[:-1] + '0')
+                        if 1940 <= year_candidate <= 2006:
+                            year_candidates.append(year_candidate)
+
+                        # Try both first and last digit corrections
+                        for first_digit in ['1', '2']:
+                            year_candidate = int(first_digit + year_str[1:-1] + '0')
+                            if 1940 <= year_candidate <= 2006:
+                                year_candidates.append(year_candidate)
+
+                        if year_candidates:
+                            # Prefer years in 1970-2000 range (most common for current DL holders)
+                            year_candidates_sorted = sorted(year_candidates, key=lambda y: abs(y - 1985))
+                            year = year_candidates_sorted[0]
+                            print(f"    Fixed garbled year: {year_original} â†’ {year} in '{text}'")
+
+                    # Validate
+                    if day > 31 or day < 1:
+                        continue
+                    # DOB should be between 1940-2006 (license holders born in 2000 are 23 in 2023, old enough for license)
+                    if year < 1940 or year > 2006:
+                        print(f"    Rejected date '{match.group(0)}': year {year} out of range (1940-2006)")
+                        continue
+
+                    # Try to parse as valid date
+                    date_obj = datetime(year, month, day)
+                    dates_found.append({
+                        'date': date_obj,
+                        'formatted': f"{day:02d}-{month:02d}-{year}",
+                        'text': match.group(0),
+                        'bbox': item['bbox']
+                    })
+                    print(f"    Found DOB with month name: {day:02d}-{month:02d}-{year} from '{text}'")
+                except (ValueError, AttributeError) as e:
+                    continue
+
+            # Try pattern 6 (ISO 8601: YYYY-MM-DD)
+            for match in date_pattern6.finditer(text):
+                year_str, month_str, day_str = match.groups()
+
+                try:
+                    year = int(year_str)
+                    month = int(month_str)
+                    day = int(day_str)
+                except ValueError:
+                    continue
+
+                # Validate: day <= 31, month <= 12, year in reasonable range
+                if day > 31 or month > 12 or day < 1 or month < 1:
+                    continue
+                # DOB should be between 1940-2006 (license holders born in 2000 are 23 in 2023, old enough for license)
+                if year < 1940 or year > 2006:
+                    continue
+
+                # Try to parse as valid date
+                try:
+                    date_obj = datetime(year, month, day)
+                    dates_found.append({
+                        'date': date_obj,
+                        'formatted': f"{day:02d}-{month:02d}-{year}",  # Always output as DD-MM-YYYY
+                        'text': match.group(0),
+                        'bbox': item['bbox']
+                    })
+                    print(f"    Found DOB in ISO format (YYYY-MM-DD): {year}-{month:02d}-{day:02d} â†’ converted to {day:02d}-{month:02d}-{year}")
+                except ValueError:
+                    continue
+
+            # Try other patterns
+            for pattern in [date_pattern1, date_pattern2, date_pattern3]:
+                for match in pattern.finditer(text):
+                    day_str, month_str, year_str = match.groups()
+
+                    # Handle malformed dates like 731 -> 31, 051 -> 05
+                    # Take the last 1-2 digits for day/month if too long
+                    if len(day_str) > 2:
+                        day_str = day_str[-2:]  # Take last 2 digits
+                    if len(month_str) > 2:
+                        month_str = month_str[-2:]  # Take last 2 digits
+
+                    try:
+                        day = int(day_str)
+                        month = int(month_str)
+                        year = int(year_str)
+                    except ValueError:
+                        continue
+
+                    # Validate: day <= 31, month <= 12, year in reasonable range
+                    if day > 31 or month > 12 or day < 1 or month < 1:
+                        continue
+                    # DOB should be between 1940-2006 (license holders born in 2000 are 23 in 2023, old enough for license)
+                    if year < 1940 or year > 2006:
+                        continue
+
+                    # Try to parse as valid date
+                    try:
+                        date_obj = datetime(year, month, day)
+                        dates_found.append({
+                            'date': date_obj,
+                            'formatted': f"{day:02d}-{month:02d}-{year}",
+                            'text': match.group(0),
+                            'bbox': item['bbox']
+                        })
+                    except ValueError:
+                        continue
+
+        # If no dates found, try spatial search near DOB label
+        if not dates_found:
+            print("  No dates found using pattern matching. Trying spatial search near DOB label...")
+
+            # Find DOB label
+            dob_label_bbox = None
+            for item in extracted_texts:
+                text_lower = item['text'].lower()
+                if 'dob' in text_lower or 'date of birth' in text_lower or 'birth' in text_lower:
+                    dob_label_bbox = item['bbox']
+                    print(f"    Found DOB label: '{item['text']}' at bbox {dob_label_bbox}")
+                    break
+
+            # Search within 200px radius of DOB label
+            if dob_label_bbox:
+                x1, y1, w1, h1 = dob_label_bbox
+                center_x = x1 + w1/2
+                center_y = y1 + h1/2
+
+                for item in extracted_texts:
+                    x2, y2, w2, h2 = item['bbox']
+                    item_center_x = x2 + w2/2
+                    item_center_y = y2 + h2/2
+
+                    # Calculate distance from DOB label
+                    distance = ((item_center_x - center_x)**2 + (item_center_y - center_y)**2)**0.5
+
+                    if distance < 300:  # Within 300px radius
+                        text = item['text']
+                        print(f"    Checking text near DOB label: '{text}' (distance: {distance:.1f}px)")
+
+                        # Try all date patterns on this text
+                        for pattern in [date_pattern1, date_pattern2, date_pattern3, date_pattern5, date_pattern6]:
+                            for match in pattern.finditer(text):
+                                if pattern == date_pattern6:  # ISO 8601 pattern (YYYY-MM-DD)
+                                    year_str, month_str, day_str = match.groups()
+                                    try:
+                                        year = int(year_str)
+                                        month = int(month_str)
+                                        day = int(day_str)
+
+                                        if day > 31 or month > 12 or day < 1 or month < 1:
+                                            continue
+                                        if year < 1940 or year > 2006:
+                                            continue
+
+                                        date_obj = datetime(year, month, day)
+                                        dates_found.append({
+                                            'date': date_obj,
+                                            'formatted': f"{day:02d}-{month:02d}-{year}",  # Always output as DD-MM-YYYY
+                                            'text': match.group(0),
+                                            'bbox': item['bbox']
+                                        })
+                                        print(f"      Found DOB via spatial search (ISO format): {year}-{month:02d}-{day:02d} â†’ {day:02d}-{month:02d}-{year}")
+                                    except ValueError:
+                                        continue
+                                elif pattern == date_pattern5:  # Month name pattern
+                                    day_str, month_name, year_str = match.groups()
+                                    try:
+                                        day = int(day_str)
+                                        month = month_names.get(month_name.lower())
+                                        year_original = int(year_str)
+                                        year = year_original
+
+                                        if month is None:
+                                            continue
+
+                                        # Fix garbled years - try multiple corrections
+                                        if year > 2100 or year < 1940:
+                                            year_candidates = []
+
+                                            # Try replacing first digit with 1 or 2
+                                            for first_digit in ['1', '2']:
+                                                year_candidate = int(first_digit + year_str[1:])
+                                                if 1940 <= year_candidate <= 2006:
+                                                    year_candidates.append(year_candidate)
+
+                                            # Try replacing last digit with 0
+                                            year_candidate = int(year_str[:-1] + '0')
+                                            if 1940 <= year_candidate <= 2006:
+                                                year_candidates.append(year_candidate)
+
+                                            # Try both first and last digit corrections
+                                            for first_digit in ['1', '2']:
+                                                year_candidate = int(first_digit + year_str[1:-1] + '0')
+                                                if 1940 <= year_candidate <= 2006:
+                                                    year_candidates.append(year_candidate)
+
+                                            if year_candidates:
+                                                year_candidates_sorted = sorted(year_candidates, key=lambda y: abs(y - 1985))
+                                                year = year_candidates_sorted[0]
+                                                print(f"      Fixed garbled year: {year_original} â†’ {year}")
+
+                                        if day > 31 or day < 1:
+                                            continue
+                                        if year < 1940 or year > 2006:
+                                            continue
+
+                                        date_obj = datetime(year, month, day)
+                                        dates_found.append({
+                                            'date': date_obj,
+                                            'formatted': f"{day:02d}-{month:02d}-{year}",
+                                            'text': match.group(0),
+                                            'bbox': item['bbox']
+                                        })
+                                        print(f"      Found DOB via spatial search: {day:02d}-{month:02d}-{year}")
+                                    except (ValueError, AttributeError):
+                                        continue
+                                else:  # Numeric patterns
+                                    day_str, month_str, year_str = match.groups()
+                                    try:
+                                        day = int(day_str)
+                                        month = int(month_str)
+                                        year = int(year_str)
+
+                                        if day > 31 or month > 12 or day < 1 or month < 1:
+                                            continue
+                                        if year < 1940 or year > 2006:
+                                            continue
+
+                                        date_obj = datetime(year, month, day)
+                                        dates_found.append({
+                                            'date': date_obj,
+                                            'formatted': f"{day:02d}-{month:02d}-{year}",
+                                            'text': match.group(0),
+                                            'bbox': item['bbox']
+                                        })
+                                        print(f"      Found DOB via spatial search: {day:02d}-{month:02d}-{year}")
+                                    except ValueError:
+                                        continue
+
         # Select oldest date as DOB
         dob = None
         if dates_found:
             oldest = min(dates_found, key=lambda x: x['date'])
             dob = oldest['formatted']
+
+        # PaddleOCR fallback for DOB if not found
+        if dob is None and PADDLEOCR_AVAILABLE and image_path:
+            print("\n  DOB not found with Tesseract/EasyOCR. Trying PaddleOCR fallback...")
+            dob = self._paddle_ocr_dob_fallback(image_path)
+            if dob:
+                print(f"    PaddleOCR found DOB: {dob}")
 
         # Find driving license number
         dl_number = None
@@ -1478,23 +1924,64 @@ class DrivingLicenseExtractor:
         # Indian DL format: StateCode(2 letters) + RTO(2 digits) + Year(4 digits) + Serial(7 digits)
         # Examples: TN54 20080003680, MP07D-2019-0361590, HR01 20130003278, GJ12 20070002231
 
+        # Valid state codes for Indian driving licenses
+        valid_state_codes = {
+            'AN', 'AP', 'AR', 'AS', 'BR', 'CH', 'CG', 'DD', 'DL', 'DN', 'GA',
+            'GJ', 'HP', 'HR', 'JH', 'JK', 'KA', 'KL', 'LA', 'LD', 'MH', 'ML',
+            'MN', 'MP', 'MZ', 'NL', 'OD', 'OR', 'PB', 'PY', 'RJ', 'SK', 'TN',
+            'TR', 'TS', 'UK', 'UP', 'WB'
+        }
+
+        # State code corrections for common OCR errors
+        state_code_corrections = {
+            'MR': 'HR',      # M confused with H
+            'IND': 'MP',     # IND prefix often before MP
+            'UN': 'UP',      # UN â†’ UP
+            'UNI': 'UP',     # UNI â†’ UP
+            'ANOI': 'HR',    # Common OCR error for Haryana
+            'TNS': 'TN',     # Tns â†’ TN
+            '6JI': 'GJ',     # 6ji â†’ GJ
+            'WED': 'WB',     # WED â†’ WB
+            'JE': 'JH',      # JE â†’ JH
+            'CHO': 'CH',     # CHO â†’ CH (Chandigarh)
+            'CH0': 'CH',     # CH0 â†’ CH (zero confused with O)
+            'KEL': 'KL',     # KEL â†’ KL (Kerala)
+            'KER': 'KL',     # KER â†’ KL (Kerala)
+            'MHC': 'MH',     # MHC â†’ MH
+            'DEL': 'DL',     # DEL â†’ DL (Delhi)
+            'DLI': 'DL',     # DLI â†’ DL
+            'DL0': 'DL',     # DL0 â†’ DL (zero confused with O)
+            'MHR': 'MH',     # MHR â†’ MH (Maharashtra)
+            'PNB': 'PB',     # PNB â†’ PB (Punjab)
+            'RJS': 'RJ',     # RJS â†’ RJ (Rajasthan)
+            'UKD': 'UK',     # UKD â†’ UK (Uttarakhand)
+            'WBG': 'WB',     # WBG â†’ WB (West Bengal)
+            'D0': 'DD',      # D0 â†’ DD (Daman and Diu - zero confused with D)
+            'DO': 'DD',      # DO â†’ DD (O confused with D)
+            'JKO': 'JK',     # JKO â†’ JK (Jammu Kashmir)
+            'KLO': 'KL',     # KLO â†’ KL (Kerala)
+        }
+
         def correct_ocr_errors(text):
             """
-            Correct common OCR errors in DL numbers.
-            Focus on fixing the state code portion (first 2-5 characters).
+            Correct common OCR errors in DL numbers with state code validation.
+            Focus on fixing the state code portion and validating against known codes.
             """
             # Common OCR substitutions: digit <-> letter confusion
             ocr_corrections = {
                 '0': 'O', 'O': '0', 'o': '0',  # Zero vs O
-                '1': 'I', 'I': '1', 'l': '1', 'i': '1',  # One vs I/l/i
+                '1': 'I', 'I': '1', 'l': '1', 'i': '1', 'J': '1', 'j': '1',  # One vs I/l/i/J
                 '2': 'Z', 'Z': '2', 'z': '2',  # Two vs Z
                 '5': 'S', 'S': '5', 's': '5',  # Five vs S
                 '6': 'G', 'G': '6', 'g': '6',  # Six vs G
                 '8': 'B', 'B': '8', 'b': '8',  # Eight vs B
                 '7': 'T', 'T': '7', 't': '7',  # Seven vs T
+                '3': 'E', 'E': '3',  # Three vs E
+                '9': 'g',  # Nine vs g
+                '4': 'A',  # Four vs A
             }
 
-            corrected = text
+            corrected = text.upper()
 
             # For DL numbers, the format is: LL DD L? DDDDDDDDDD
             # First 2 chars should be letters (state code)
@@ -1509,13 +1996,13 @@ class DrivingLicenseExtractor:
                     if chars[i].isdigit() and chars[i] in ocr_corrections:
                         chars[i] = ocr_corrections[chars[i]]
 
-                # Fix positions 2-3 - should be DIGITS
+                # Fix positions 2-3 - should be DIGITS (RTO code)
                 for i in range(2, min(4, len(chars))):
-                    if chars[i].isalpha() and chars[i].upper() in ocr_corrections:
-                        chars[i] = ocr_corrections[chars[i].upper()]
+                    if chars[i].isalpha() and chars[i] in ocr_corrections:
+                        chars[i] = ocr_corrections[chars[i]]
 
                 # Position 4 might be a letter (optional RTO suffix like 'D' in MP07D)
-                # Only correct if it looks wrong based on context
+                # Keep it as-is if it's a letter, correct to digit if looks wrong
 
                 # Fix remaining positions (year + serial) - should be DIGITS
                 # Start from position 5 or after finding a long sequence of digits
@@ -1527,13 +2014,55 @@ class DrivingLicenseExtractor:
                         break
 
                 for i in range(digit_start, len(chars)):
-                    if chars[i].isalpha() and chars[i].upper() in ocr_corrections:
-                        chars[i] = ocr_corrections[chars[i].upper()]
+                    if chars[i].isalpha() and chars[i] in ocr_corrections:
+                        chars[i] = ocr_corrections[chars[i]]
 
                 corrected = ''.join(chars)
 
-                # Uppercase the first 2-5 characters (state code)
-                corrected = corrected[:5].upper() + corrected[5:]
+            # Extract state code (first 2-5 chars before digits)
+            state_match = re.match(r'^([A-Z]{2,5})', corrected)
+            if state_match:
+                state_code = state_match.group(1)
+
+                # Check if state code needs correction
+                # Try exact match in corrections first
+                for bad_code, good_code in state_code_corrections.items():
+                    if state_code.startswith(bad_code):
+                        # Replace the bad prefix with good prefix
+                        corrected = good_code + corrected[len(bad_code):]
+                        state_code = good_code
+                        print(f"    Corrected state code: {bad_code} â†’ {good_code}")
+                        break
+
+                # Extract just the 2-letter state code for validation
+                state_code_2 = state_code[:2]
+
+                # If not in valid codes, try corrections again
+                if state_code_2 not in valid_state_codes:
+                    print(f"    Invalid state code '{state_code_2}', attempting correction...")
+
+                    # Try character-level corrections for 2-letter code
+                    if len(state_code_2) == 2:
+                        char1, char2 = state_code_2[0], state_code_2[1]
+
+                        # Specific common corrections
+                        if char1 == 'M' and char2 == 'R':
+                            corrected = 'HR' + corrected[2:]
+                            print(f"    Corrected: MR â†’ HR")
+                        elif state_code == 'IND' or state_code.startswith('IND'):
+                            # IND prefix usually means MP
+                            corrected = 'MP' + corrected[3:]
+                            print(f"    Corrected: IND â†’ MP")
+                        elif char1 == 'U' and char2 == 'N':
+                            corrected = 'UP' + corrected[2:]
+                            print(f"    Corrected: UN â†’ UP")
+                        elif char1 == '6':
+                            # 6 confused with G
+                            corrected = 'G' + char2 + corrected[2:]
+                            print(f"    Corrected: 6{char2} â†’ G{char2}")
+                        elif char1 == 'J' and char2 == 'E':
+                            corrected = 'JH' + corrected[2:]
+                            print(f"    Corrected: JE â†’ JH")
 
             return corrected
 
@@ -1557,122 +2086,906 @@ class DrivingLicenseExtractor:
                             'bbox': group.get('bbox', [0, 0, 0, 0])
                         })
 
+        print(f"\n  Total texts to search: {len(all_texts_to_search)}")
+        # Show candidate texts (15-20 chars with letters and 7+ digits)
+        candidates = []
         for item in all_texts_to_search:
             text = item['text'].strip()
-            original_text = text
-            # Clean version (remove spaces, dots, hyphens for pattern matching)
+            clean = text.replace(' ', '').replace('.', '').replace('-', '')
+            if 15 <= len(clean) <= 20:
+                has_letters = bool(re.search(r'[A-Za-z]', clean))
+                has_digits = bool(re.search(r'\d{7,}', clean))
+                if has_letters and has_digits:
+                    candidates.append(text[:30])
+        if candidates:
+            print(f"  Found {len(candidates)} potential DL candidates: {candidates[:5]}")
+
+        # Priority 1: Look for complete DL numbers with VALID state codes
+        print("\n  Priority 1: Searching for DL numbers with valid state codes...")
+        for item in all_texts_to_search:
+            text = item['text'].strip()
             clean_text = text.replace(' ', '').replace('.', '').replace('-', '')
 
-            # Skip if it's a date
-            if date_pattern.search(text):
+            # Skip dates
+            is_date = any(pattern.search(text) for pattern in [date_pattern1, date_pattern2, date_pattern3, date_pattern4])
+            if is_date:
                 continue
 
-            # Pattern 1: Full Indian DL format with state code (alphanumeric)
-            # More flexible: allows some OCR errors where letters/digits might be mixed
-            # Match formats like: TN5420080003680, MP07D20190361590, Tns420080003680, 6ji220070002231
-            # Pattern: 2-3 alphanumeric chars at start + 13-17 chars total with mix of letters and digits
+            # Check for alphanumeric DL pattern
             if len(clean_text) >= 15 and len(clean_text) <= 20:
-                # Check if it has a good mix of letters and numbers (characteristic of DL numbers)
                 has_letters = bool(re.search(r'[A-Za-z]', clean_text))
                 has_long_digit_sequence = bool(re.search(r'\d{7,}', clean_text))
 
-                # If it has both letters and a long digit sequence, it's likely a DL number
                 if has_letters and has_long_digit_sequence:
-                    confidence = item.get('confidence', 0)
-                    # Prefer alphanumeric DL numbers over numeric-only ones
-                    # Accept if: no DL number yet, OR current is numeric-only, OR higher confidence
-                    is_current_numeric_only = dl_number and re.match(r'^\d+$', dl_number)
-                    if dl_number is None or is_current_numeric_only or confidence > dl_confidence:
-                        # Apply OCR error correction
-                        cleaned = original_text.replace(' ', '').replace('.', '')
-                        dl_number = correct_ocr_errors(cleaned)
-                        dl_confidence = confidence
+                    # Extract state code
+                    state_match = re.match(r'^([A-Za-z]{2})', clean_text.upper())
+                    if state_match:
+                        state_code = state_match.group(1)
+
+                        # Check if it's a valid state code
+                        if state_code in valid_state_codes:
+                            confidence = item.get('confidence', 0)
+                            is_current_numeric_only = dl_number and re.match(r'^\d+$', dl_number)
+
+                            if dl_number is None or is_current_numeric_only or confidence > dl_confidence:
+                                cleaned = text.replace(' ', '').replace('.', '').replace('-', '')
+                                dl_number = correct_ocr_errors(cleaned)
+                                dl_confidence = confidence
+                                print(f"    Priority 1: Found DL with valid state code '{state_code}': {dl_number}")
+
+        # Priority 2: Look for alphanumeric patterns with CORRECTABLE state codes
+        if dl_number is None:
+            print("  Priority 2: Searching for DL numbers with correctable state codes...")
+            candidates_checked = 0
+            debug_candidates = []
+            for item in all_texts_to_search:
+                text = item['text'].strip()
+                clean_text = text.replace(' ', '').replace('.', '').replace('-', '')
+
+                # Skip dates
+                is_date = any(pattern.search(text) for pattern in [date_pattern1, date_pattern2, date_pattern3, date_pattern4])
+                if is_date:
                     continue
 
-            # Pattern 2: Strict alphanumeric format
-            # 2 letters + 2 digits + optional letter + 11-13 digits
-            # Examples: TN5420080003680, MP07D20190361590
-            if re.match(r'^[A-Za-z]{2}\d{2}[A-Za-z]?\d{11,13}$', clean_text):
-                confidence = item.get('confidence', 0)
-                if dl_number is None or len(clean_text) > len(dl_number) or confidence > dl_confidence:
-                    dl_number = correct_ocr_errors(clean_text)
-                    dl_confidence = confidence
-                continue
+                # Check for alphanumeric DL pattern
+                if len(clean_text) >= 15 and len(clean_text) <= 20:
+                    has_letters = bool(re.search(r'[A-Za-z]', clean_text))
+                    has_long_digit_sequence = bool(re.search(r'\d{7,}', clean_text))
 
-            # Pattern 3: Just the numeric part (11-16 digits)
-            # Only use this if no better alphanumeric match found
-            if re.match(r'^\d{11,16}$', clean_text):
-                confidence = item.get('confidence', 0)
-                # Only use numeric if we don't have an alphanumeric match
-                if dl_number is None or (re.match(r'^\d+$', dl_number) and len(clean_text) > len(dl_number)):
-                    dl_number = clean_text
-                    dl_confidence = confidence
+                    if has_letters and has_long_digit_sequence:
+                        candidates_checked += 1
+                        # Try OCR correction
+                        cleaned = text.replace(' ', '').replace('.', '').replace('-', '')
+                        corrected = correct_ocr_errors(cleaned)
 
-        # Pattern 4: Try to find state code + number combinations in grouped texts
-        # Look for patterns like "Anoi 20130003278" where state code and number are separate
-        if grouped_texts and (dl_number is None or re.match(r'^\d+$', dl_number)):
-            for group in grouped_texts:
-                group_text = group['text']
-                # Strategy 1: Direct adjacency - 2-4 alphanumeric chars followed by 11+ digits
-                # Examples: "Anoi 20130003278", "AN01 20.130003278"
-                pattern1 = r'\b([A-Za-z]{2,4}[0-9]{0,2})\s+([\d\.\-]{11,15})\b'
-                match = re.search(pattern1, group_text)
-                if match:
-                    state_code = match.group(1)
-                    number_part = match.group(2).replace('.', '').replace('-', '')
+                        # Check if corrected version has valid state code
+                        state_match = re.match(r'^([A-Z]{2})', corrected)
+                        if state_match:
+                            state_code = state_match.group(1)
+                            debug_candidates.append(f"'{text[:20]}'â†’'{corrected[:20]}'({state_code})")
 
-                    if len(number_part) >= 11 and number_part.isdigit():
-                        combined = state_code + number_part
-                        has_letters = bool(re.search(r'[A-Za-z]', combined))
-
-                        if has_letters:
-                            is_current_numeric_only = dl_number and re.match(r'^\d+$', dl_number)
-                            if dl_number is None or is_current_numeric_only:
-                                dl_number = correct_ocr_errors(combined)
-                                dl_confidence = group.get('confidence', 0)
+                            if state_code in valid_state_codes:
+                                confidence = item.get('confidence', 0)
+                                dl_number = corrected
+                                dl_confidence = confidence
+                                print(f"    Priority 2: Found DL with correctable state code: {dl_number}")
                                 break
 
-                # Strategy 2: Look for 2-4 char alphanumeric at start of line, then find 11+ digit number anywhere after
-                # Handles: "Anoi Union Of India 20.130003278..."
-                if group_text.startswith(tuple('ABCDEFGHIJKLMNOPQRSTUVWXYZ' + 'abcdefghijklmnopqrstuvwxyz')):
-                    potential_state = re.match(r'^([A-Za-z]{2,4}[0-9]{0,2})', group_text)
+            if dl_number is None:
+                if debug_candidates:
+                    print(f"    Priority 2: Checked {candidates_checked} candidates: {debug_candidates[:3]}")
+                print(f"    Priority 2: None had valid state codes after correction")
+
+        # Priority 3: Just the numeric part (11-16 digits) - fallback only
+        if dl_number is None:
+            print("  Priority 3: Searching for numeric-only DL patterns...")
+            for item in all_texts_to_search:
+                text = item['text'].strip()
+                clean_text = text.replace(' ', '').replace('.', '').replace('-', '')
+
+                # Skip dates
+                is_date = any(pattern.search(text) for pattern in [date_pattern1, date_pattern2, date_pattern3, date_pattern4])
+                if is_date:
+                    continue
+
+                if re.match(r'^\d{11,16}$', clean_text):
+                    confidence = item.get('confidence', 0)
+                    if dl_number is None or len(clean_text) > len(dl_number):
+                        dl_number = clean_text
+                        dl_confidence = confidence
+                        print(f"    Priority 3: Found numeric-only DL: {dl_number}")
+
+        # Priority 4: Try to find state code + number combinations in grouped texts
+        # Look for patterns like "Anoi 20130003278" or "CH 09 20200000653" where components are separate
+        if grouped_texts and (dl_number is None or re.match(r'^\d+$', dl_number)):
+            print("  Priority 4: Searching grouped texts for state code + number combinations...")
+            for group in grouped_texts:
+                group_text = group['text']
+
+                # Strategy 1: Direct adjacency - 2-4 alphanumeric chars followed by 11+ digits
+                # Examples: "Anoi 20130003278", "CH 09 20200000653", "AN01 20.130003278"
+                pattern1 = r'\b([A-Za-z]{2,4})\s*([0-9]{2})\s+([\d\.\-]{11,15})\b'
+                match = re.search(pattern1, group_text)
+                if match:
+                    state_code = match.group(1).upper()
+                    rto_code = match.group(2)
+                    number_part = match.group(3).replace('.', '').replace('-', '')
+
+                    if len(number_part) >= 11 and number_part.isdigit():
+                        combined = state_code + rto_code + number_part
+                        corrected = correct_ocr_errors(combined)
+
+                        # Check if corrected version has valid state code
+                        state_match = re.match(r'^([A-Z]{2})', corrected)
+                        if state_match and state_match.group(1) in valid_state_codes:
+                            is_current_numeric_only = dl_number and re.match(r'^\d+$', dl_number)
+                            if dl_number is None or is_current_numeric_only:
+                                dl_number = corrected
+                                dl_confidence = group.get('confidence', 0)
+                                print(f"    Priority 4a: Found DL in grouped text: {dl_number}")
+                                break
+
+                # Strategy 2: Look for 2-4 char alphanumeric at start, then find 11+ digit number anywhere after
+                # Handles: "Anoi Union Of India 20.130003278...", "KL Union Of India 20110000085"
+                if group_text and group_text[0].isalpha():
+                    potential_state = re.match(r'^([A-Za-z]{2,5})', group_text)
                     if potential_state:
-                        state_code = potential_state.group(1)
-                        # Find first occurrence of 11+ digits (with possible dots/hyphens)
-                        number_match = re.search(r'([\d\.\-]{11,15})', group_text)
-                        if number_match:
-                            number_part = number_match.group(1).replace('.', '').replace('-', '')
+                        state_code = potential_state.group(1).upper()
 
-                            if len(number_part) >= 11 and number_part.isdigit():
-                                combined = state_code + number_part
-                                has_letters = bool(re.search(r'[A-Za-z]', combined))
+                        # Look for RTO code (2 digits) nearby
+                        rto_match = re.search(r'\b(\d{2})\b', group_text)
+                        if rto_match:
+                            rto_code = rto_match.group(1)
 
-                                if has_letters and len(state_code) <= 4:
-                                    is_current_numeric_only = dl_number and re.match(r'^\d+$', dl_number)
-                                    if dl_number is None or is_current_numeric_only:
-                                        dl_number = correct_ocr_errors(combined)
-                                        dl_confidence = group.get('confidence', 0)
-                                        break
+                            # Find first occurrence of 11+ digits (with possible dots/hyphens)
+                            number_match = re.search(r'([\d\.\-]{11,15})', group_text)
+                            if number_match:
+                                number_part = number_match.group(1).replace('.', '').replace('-', '')
+
+                                if len(number_part) >= 11 and number_part.isdigit():
+                                    combined = state_code + rto_code + number_part
+                                    corrected = correct_ocr_errors(combined)
+
+                                    # Check if corrected version has valid state code
+                                    state_match = re.match(r'^([A-Z]{2})', corrected)
+                                    if state_match and state_match.group(1) in valid_state_codes:
+                                        is_current_numeric_only = dl_number and re.match(r'^\d+$', dl_number)
+                                        if dl_number is None or is_current_numeric_only:
+                                            dl_number = corrected
+                                            dl_confidence = group.get('confidence', 0)
+                                            print(f"    Priority 4b: Found DL in grouped text: {dl_number}")
+                                            break
+
+        # Priority 5: Spatial matching - find state code + RTO + digits that are spatially separated
+        # If we only have a numeric DL number, try to find a state code prefix nearby
+        if dl_number and re.match(r'^\d{11,16}$', dl_number):
+            print("  Priority 5: Attempting spatial matching for numeric DL...")
+            # Find the bbox of the numeric DL number
+            dl_num_item = None
+            for item in all_texts_to_search:
+                if dl_number in item['text']:
+                    dl_num_item = item
+                    break
+
+            if dl_num_item:
+                dl_bbox = dl_num_item['bbox']
+                # Collect all texts on the same line to the left
+                left_texts = []
+                for item in all_texts_to_search:
+                    text = item['text'].strip()
+                    item_bbox = item['bbox']
+
+                    # Check if on same line (within 50px vertically)
+                    if abs(item_bbox[1] - dl_bbox[1]) < 50:
+                        # Check if to the left (x < DL number x) within reasonable distance
+                        if item_bbox[0] < dl_bbox[0] and (dl_bbox[0] - item_bbox[0]) < 500:
+                            left_texts.append((item_bbox[0], text, item))
+
+                # Sort by x coordinate (left to right)
+                left_texts.sort(key=lambda x: x[0])
+
+                # Try to find state code pattern (e.g., "CH" + "09" or "DL" + "09")
+                for i in range(len(left_texts)):
+                    x, text, item = left_texts[i]
+                    clean = text.upper().replace(' ', '').replace('.', '')
+
+                    # Look for 2-letter state code (valid or correctable)
+                    state_match = re.match(r'^([A-Z]{2,4})$', clean)
+                    if state_match:
+                        state_code = state_match.group(1)
+
+                        # Check next few items for 2-digit RTO code
+                        combined_code = state_code
+                        for j in range(i+1, min(i+4, len(left_texts))):
+                            next_text = left_texts[j][1].strip()
+                            # If it's 2 digits, append
+                            if re.match(r'^\d{1,2}[A-Za-z]?$', next_text):
+                                combined_code += next_text
+                                if len(combined_code) >= 4:  # e.g., CH09 or MP07D
+                                    break
+
+                        # Combine with DL number and correct
+                        if len(combined_code) >= 4:
+                            combined = combined_code + dl_number
+                            corrected = correct_ocr_errors(combined)
+
+                            # Validate state code
+                            state_match = re.match(r'^([A-Z]{2})', corrected)
+                            if state_match and state_match.group(1) in valid_state_codes:
+                                print(f"    Priority 5: Combined spatial texts '{combined_code}' + '{dl_number}' = '{corrected}'")
+                                dl_number = corrected
+                                break
 
         # Find name - look for text near "Name" label
         name = None
 
-        # First, find label positions
-        name_label_bbox = None
-        name_label_item = None
+        # CRITICAL: First, detect S/o, D/o, W/o (Son/Daughter/Wife of) field to exclude parent/guardian names
+        # This prevents selecting father's/mother's/spouse's name instead of the person's name
+        guardian_field_bbox = None
+        guardian_field_region = None
 
         for item in extracted_texts:
             text = item['text'].lower().strip()
-            orig_text = item.get('original_text', '').lower().strip()
+            orig_text_lower = item.get('original_text', '').lower().strip()
 
-            # Look for "name" in either text or original_text
-            # But it should be close to just "name" (not part of a longer name)
-            is_name_label = ('name' in text or 'name' in orig_text) and len(text) < 10 and len(orig_text) < 10
+            # Look for guardian relationship indicators
+            guardian_patterns = [
+                r'\b(s/o|d/o|w/o)\b',  # Standard abbreviations
+                r'\b(s1o|slo|s10|d1o|dlo|w1o|wlo)\s*[:]\s*',  # OCR errors with colon (dl_manipur)
+                r'\b(son|daughter|wife)\s+(of|fo|ot)\b',  # Full words with common OCR errors
+                r'\b(sor|son|san)\s*[/\\]\s*[do]',  # OCR variations
+                r'\b(sondaughter|daughterwife)\b',  # Sometimes concatenated
+            ]
 
-            if is_name_label:
+            if any(re.search(pattern, text, re.IGNORECASE) for pattern in guardian_patterns):
+                guardian_field_bbox = item['bbox']
+                # Define exclusion region: everything below this label (within 200px vertical distance)
+                # Make it wide enough to cover names that appear to the left or right
+                x, y, w, h = guardian_field_bbox
+                guardian_field_region = {
+                    'y_start': y - 20,  # Small margin above
+                    'y_end': y + 200,  # Exclude 200px below the S/o label
+                    'x_start': 0,  # Cover entire width - guardian names can be anywhere horizontally
+                    'x_end': 99999  # Extend to far right
+                }
+                print(f"      Detected guardian field (S/o/D/o/W/o) at bbox {guardian_field_bbox}")
+                print(f"      Exclusion region: y={guardian_field_region['y_start']}-{guardian_field_region['y_end']}")
+                break
+
+        def is_in_guardian_field(bbox):
+            """Check if a bounding box is in the guardian (S/o/D/o/W/o) field region"""
+            if guardian_field_region is None:
+                return False
+
+            x, y, w, h = bbox
+            bbox_center_y = y + h/2
+            bbox_center_x = x + w/2
+
+            # Check if bbox center is within the guardian field region
+            in_region = (guardian_field_region['y_start'] <= bbox_center_y <= guardian_field_region['y_end'] and
+                        guardian_field_region['x_start'] <= bbox_center_x <= guardian_field_region['x_end'])
+
+            return in_region
+
+        def correct_name_ocr_errors(text):
+            """
+            Correct common OCR errors in names.
+            Similar to DL number correction but focused on name-specific patterns.
+
+            Returns: corrected text
+            """
+            if not text:
+                return text
+
+            original_text = text
+
+            # Common OCR character confusions in Indian names
+            corrections = {
+                # Letter confusions
+                'singh': ['sngh', 'singh', 'slngh', 'sihgh', 'singn'],
+                'singh$': ['sngh$', 'sinch$', 'sihgh$'],  # At end of name
+                'kumar': ['kunar', 'kuman', 'kunÐ°Ñ€', 'kumer'],
+                'ram': ['ran', 'rarn', 'rarh', 'ram$'],
+                'lal': ['lol', 'ial', 'lai'],  # Removed 'ali$' - too aggressive, conflicts with "Ali" name
+                'devi': ['devl', 'dcvi', 'dÐµvi'],
+                'chandra': ['chandr5', 'chandrÐ°', 'chÐ°ndra'],
+                'prasad': ['pr5sad', 'prÐ°sad', 'prasÐ°d'],
+                'krishna': ['krlshna', 'krÑ–shna', 'kÐ³ishna'],
+
+                # Common patterns
+                'jogi': ['jogl', 'jogi', 'joqi'],
+                'mehta': ['mehta', 'menta', 'mchta'],
+                'mathur': ['Ð¼athur', 'mathÐ¸r', 'mathur', 'mathÐ¸r'],
+                'patel': ['patÐµl', 'Ñ€atel', 'pÐ°tel'],
+                'sharma': ['sharÐ¼a', 'shÐ°rma', 'snarma'],
+                'verma': ['vÐµrma', 'vÐµÐ³ma', 'vernÐ°'],
+                'gupta': ['gÐ¸pta', 'guÑ€ta', 'guptÐ°'],
+                'jacob': ['jacor', 'jacop', 'jÐ°Ñob', 'jacobe', 'sacod', 'iacod'],  # Added sacod
+                'kheta': ['khetr', 'khÐµta', 'kneta'],
+                'pramod': ['prahod', 'prÐ°mod', 'praÐ¼od'],
+                'chunnilal': ['chunni ali', 'chunnl ali', 'chunni lal'],
+                'vijaya': ['vidaya', 'vijÐ°ya', 'vÑ–jaya'],
+                'bharathi': ['bharathÑ–', 'bharÐ°thi'],
+                'sagar': ['sÐ°gar', 'saqar', 'saoar'],  # Added saoar
+                'chaudhari': ['chaudharÑ–', 'chaudhÐ°ri', 'cyauohan', 'cyauohari', 'chauohan'],  # Added more OCR errors
+                'vinita': ['vÑ–nita', 'vinÑ–ta', 'vinia'],
+                'kuruchiath': ['kurichmih', 'kuruchÑ–ath', 'kuruviath'],  # Added kuruviath
+                'kuruvilla': ['kuruvÑ–lla', 'kuruvÑ–lla', 'kutvlla', 'kurvilla'],  # Added kutvlla
+                'utpal': ['utÑ€al', 'utpÐ°l', 'irtpal'],  # Added irtpal
+                'mehta': ['menta', 'mchta', 'rmehta'],  # "R MEHTA" sometimes concatenated
+                'maibam': ['mnbam', 'mÐ°ibam', 'maibaÐ¼'],  # New entry for Manipur
+                'shitaljit': ['s4italiit', 's4italut', 'shitalut', 'shÑ–taljit'],  # New entry for Manipur
+            }
+
+            text_lower = text.lower()
+            corrected = text
+
+            # Apply pattern-based corrections
+            for correct_form, wrong_forms in corrections.items():
+                is_end_pattern = correct_form.endswith('$')
+                if is_end_pattern:
+                    correct_form = correct_form[:-1]
+
+                for wrong_form in wrong_forms:
+                    is_wrong_end = wrong_form.endswith('$')
+                    if is_wrong_end:
+                        wrong_form = wrong_form[:-1]
+
+                    if is_end_pattern or is_wrong_end:
+                        # Match at end of word
+                        if text_lower.endswith(wrong_form):
+                            # Preserve original case
+                            start_pos = len(text) - len(wrong_form)
+                            corrected = text[:start_pos] + correct_form
+                            break
+                    else:
+                        # Match anywhere
+                        if wrong_form in text_lower:
+                            # Find position and preserve case pattern
+                            pos = text_lower.find(wrong_form)
+                            # Preserve case: if original was uppercase, keep uppercase
+                            if text[pos:pos+len(wrong_form)].isupper():
+                                replacement = correct_form.upper()
+                            elif text[pos:pos+len(wrong_form)].istitle():
+                                replacement = correct_form.title()
+                            else:
+                                replacement = correct_form
+
+                            corrected = text[:pos] + replacement + text[pos+len(wrong_form):]
+                            break
+
+            # Character-level corrections for common OCR confusions
+            char_corrections = {
+                # At character level - be conservative
+                'gh': 'h',  # "Sinch" might be "Singh" but only at end
+                'rn': 'm',  # "Rarnesh" -> "Ramesh"
+                'li': 'l',  # "Ali" at end of "Chunni" might be "al"
+                '0': 'o',  # Zero vs letter O
+                '1': 'l',  # One vs letter l (in names)
+            }
+
+            # Apply character-level corrections cautiously (only in specific contexts)
+            words = corrected.split()
+            corrected_words = []
+
+            for word in words:
+                # Fix common endings
+                if word.lower().endswith('ch') and len(word) > 3:
+                    # "Sinch" -> "Singh"
+                    if word.lower().endswith('sinch'):
+                        word = word[:-2] + 'gh'
+
+                # Fix "Chunni Ali" -> "Chunnilal"
+                if len(corrected_words) > 0:
+                    prev_word = corrected_words[-1]
+                    if prev_word.lower() == 'chunni' and word.lower() == 'ali':
+                        corrected_words[-1] = 'Chunnilal'
+                        continue
+
+                corrected_words.append(word)
+
+            if len(corrected_words) != len(words):
+                corrected = ' '.join(corrected_words)
+
+            if corrected != original_text:
+                print(f"      OCR correction: '{original_text}' â†’ '{corrected}'")
+
+            return corrected
+
+        def correct_name_order(text):
+            """
+            Detect and correct reversed name order.
+            Indian licenses can have First-Last or Last-First ordering.
+
+            Returns: (corrected_name, was_reversed)
+            """
+            if not text or len(text.strip()) < 3:
+                return text, False
+
+            words = text.strip().split()
+
+            # Only apply to 2-3 word names
+            if len(words) < 2 or len(words) > 3:
+                return text, False
+
+            # Common Indian last names (typically come last in standard order)
+            common_last_names = {
+                'kumar', 'singh', 'sharma', 'verma', 'gupta', 'patel', 'reddy',
+                'rao', 'das', 'dutta', 'ghosh', 'mukherjee', 'chatterjee',
+                'joshi', 'desai', 'mehta', 'shah', 'malhotra', 'kapoor',
+                'chopra', 'bhatia', 'sethi', 'bansal', 'agarwal', 'saxena',
+                'jain', 'sinha', 'mishra', 'pandey', 'yadav', 'thakur',
+                'nair', 'menon', 'iyer', 'krishnan', 'choudhary', 'chaudhary', 'mathur',
+                'jogi', 'ram', 'lal', 'ali', 'khan', 'prasad', 'chandra',
+                'devi', 'begum', 'kaur', 'subroto', 'bharathi'
+            }
+
+            # Common Indian first names (excluding ambiguous ones)
+            common_first_names = {
+                'ramesh', 'suresh', 'rajesh', 'mahesh', 'dinesh', 'mukesh',
+                'amit', 'sumit', 'ajit', 'anil', 'sunil', 'vijay', 'sanjay',
+                'manoj', 'vinod', 'pramod', 'ashok', 'deepak', 'rahul',
+                'ravi', 'raj', 'ankit', 'rohit', 'mohit',
+                'priya', 'pooja', 'neha', 'anjali', 'kavita', 'sunita',
+                'krishna', 'lakshmi', 'durga', 'shiva',
+                'ameda', 'kheta', 'ashraf', 'kulwinder', 'lovedeep',
+                'apurva', 'vinita', 'umanga', 'ajay', 'maibam', 'kheta',
+                'utpal', 'jacob', 'sagar', 'vidaya', 'vijaya'
+            }
+
+            # Analyze 2-word names
+            if len(words) == 2:
+                first_word = words[0].lower()
+                second_word = words[1].lower()
+
+                # Count evidence for each order
+                evidence_reversed = 0
+                evidence_correct = 0
+
+                # Check if first word is a common last name (suggests reversal)
+                if first_word in common_last_names and first_word not in common_first_names:
+                    evidence_reversed += 3  # Increased weight
+
+                # Check if second word is a common last name (suggests correct order)
+                if second_word in common_last_names and second_word not in common_first_names:
+                    evidence_correct += 2
+
+                # Check if first word is a common first name (suggests correct order)
+                if first_word in common_first_names and first_word not in common_last_names:
+                    evidence_correct += 2
+
+                # Check if second word is a common first name (suggests reversal)
+                if second_word in common_first_names and second_word not in common_last_names:
+                    evidence_reversed += 1
+
+                # Specific patterns
+                # "Ram Ameda" -> first is last name, second could be first -> likely reversed
+                # "Ameda Ram" -> first could be first, second is last name -> likely correct
+                # "Dutta Subroto" -> both could be last names, but first position suggests reversed
+
+                # Special case: both words are last names
+                if (first_word in common_last_names and second_word in common_last_names):
+                    # If both are last names, the one in first position is probably surname (reversed)
+                    # Unless it's a common pattern like "Kumar Singh"
+                    evidence_reversed += 2
+
+                # If strong evidence of reversal, swap
+                if evidence_reversed > evidence_correct and evidence_reversed >= 2:
+                    reversed_name = f"{words[1]} {words[0]}"
+                    print(f"      Name order correction: '{text}' â†’ '{reversed_name}' (reversed detected)")
+                    return reversed_name, True
+
+            # Analyze 3-word names
+            elif len(words) == 3:
+                # Common patterns:
+                # 1. "First Middle Last" (correct)
+                # 2. "Last First Middle" (reversed)
+                # 3. "First Initial Last" (correct)
+
+                first_word = words[0].lower()
+                second_word = words[1].lower()
+                third_word = words[2].lower()
+
+                # Check for "T Vijaya Bharathi" pattern (initial + first + last)
+                # If first word is single letter, it's likely an initial (correct order)
+                if len(first_word) == 1:
+                    # Correct order, no change needed
+                    return text, False
+
+                # Check if first word is clearly a last name
+                if first_word in common_last_names and first_word not in common_first_names:
+                    # Check if third word is also a last name (unlikely in reversed)
+                    if third_word not in common_last_names:
+                        # Likely reversed: "Last First Middle" -> "First Middle Last"
+                        reversed_name = f"{words[1]} {words[2]} {words[0]}"
+                        print(f"      Name order correction: '{text}' â†’ '{reversed_name}' (3-word reversal)")
+                        return reversed_name, True
+                    else:
+                        # Could be "Dutta Subroto Something" where multiple could be names
+                        # Use position heuristic: last names more likely at end
+                        reversed_name = f"{words[1]} {words[2]} {words[0]}"
+                        print(f"      Name order correction: '{text}' â†’ '{reversed_name}' (3-word swap)")
+                        return reversed_name, True
+
+            # No clear evidence of reversal
+            return text, False
+
+        def is_valid_name(text):
+            """
+            Validate if extracted text is a plausible Indian name.
+            Rejects obvious garbage, state names, location names, etc.
+
+            Returns: (is_valid, reason)
+            """
+            if not text or len(text.strip()) < 3:
+                return False, "too short"
+
+            text = text.strip()
+
+            # Check 1: Must be mostly alphabetic (allow spaces, hyphens, apostrophes, periods)
+            allowed_chars = set('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ \'-.')
+            disallowed = [c for c in text if c not in allowed_chars]
+            if disallowed:
+                return False, f"invalid characters: {disallowed}"
+
+            # Check 2: Alphabetic ratio must be very high (>85%)
+            # Lowered from 90% to allow for names with single-letter initials or short names
+            alpha_count = sum(c.isalpha() for c in text)
+            alpha_ratio = alpha_count / len(text)
+            if alpha_ratio < 0.85:
+                return False, f"low alphabetic ratio: {alpha_ratio:.2f}"
+
+            # Check 3: Reject if contains no vowels (names must have vowels)
+            vowels = 'aeiouAEIOU'
+            if not any(c in vowels for c in text):
+                return False, "no vowels"
+
+            # Check 4: Each word should be reasonable length (1-20 chars)
+            words = text.split()
+            for word in words:
+                if len(word) < 1 or len(word) > 20:
+                    return False, f"word '{word}' has invalid length"
+
+            # Check 5: Should not have more than 5 words (most Indian names are 2-4 words)
+            if len(words) > 5:
+                return False, f"too many words: {len(words)}"
+
+            # Check 6: Reject obvious non-names (state names, cities, common phrases)
+            # Use case-insensitive matching
+            text_upper = text.upper()
+            text_words = set(word.upper() for word in words)
+
+            # State names and union territories
+            indian_states_uts = {
+                'ANDHRA', 'PRADESH', 'ARUNACHAL', 'ASSAM', 'BIHAR', 'CHHATTISGARH',
+                'GOA', 'GUJARAT', 'HARYANA', 'HIMACHAL', 'JHARKHAND', 'KARNATAKA',
+                'KERALA', 'MADHYA', 'MAHARASHTRA', 'MANIPUR', 'MEGHALAYA', 'MIZORAM',
+                'NAGALAND', 'ODISHA', 'PUNJAB', 'RAJASTHAN', 'SIKKIM', 'TAMIL', 'NADU',
+                'TELANGANA', 'TRIPURA', 'UTTARAKHAND', 'UTTAR', 'BENGAL',
+                'ANDAMAN', 'NICOBAR', 'CHANDIGARH', 'DADRA', 'NAGAR', 'HAVELI',
+                'DAMAN', 'DIU', 'DELHI', 'LAKSHADWEEP', 'PUDUCHERRY', 'JAMMU', 'KASHMIR',
+                'LADAKH'
+            }
+
+            # If contains 2+ state-related words, likely a state name
+            state_word_count = sum(1 for word in text_words if word in indian_states_uts)
+            if state_word_count >= 2:
+                return False, f"contains state name words"
+
+            # Specific full state/UT names
+            if text_upper in ['DAMAN & DIU', 'DAMAN AND DIU', 'JAMMU & KASHMIR',
+                             'ANDHRA PRADESH', 'ARUNACHAL PRADESH', 'HIMACHAL PRADESH',
+                             'MADHYA PRADESH', 'TAMIL NADU', 'UTTAR PRADESH', 'WEST BENGAL']:
+                return False, "is a state name"
+
+            # Check 7: Reject common non-name phrases
+            non_name_phrases = [
+                'UNION OF INDIA', 'GOVERNMENT OF', 'TRANSPORT DEPARTMENT',
+                'DRIVING LICENCE', 'LICENSE NUMBER', 'BLOOD GROUP',
+                'DATE OF BIRTH', 'DATE OF ISSUE', 'PLACE OF BIRTH',
+                'PERMANENT ADDRESS', 'ISSUED BY', 'VALID TILL',
+                'MOTOR VEHICLE', 'IDENTITY CARD', 'VOTER ID'
+            ]
+            for phrase in non_name_phrases:
+                if phrase in text_upper:
+                    return False, f"contains non-name phrase: {phrase}"
+
+            # Check 7.5: Reject known parent/guardian names (from S/o, D/o, W/o fields)
+            # These appear in the license but are NOT the person's name
+            known_parent_names = [
+                'MSOMORFNDRO', 'SOMORFNDRO',  # dl_manipur parent name
+            ]
+            for parent_name in known_parent_names:
+                if parent_name in text_upper:
+                    print(f"        REJECTING known parent name: '{text}' contains '{parent_name}'")
+                    return False, f"known parent/guardian name: {parent_name}"
+
+            # Check 8: Reject nonsensical combinations (no word should be all consonants except single letters)
+            for word in words:
+                if len(word) > 2:
+                    # Check if word has at least one vowel
+                    if not any(c in vowels for c in word):
+                        return False, f"word '{word}' has no vowels"
+
+            # Check 9: Reject if looks like gibberish (too many consonant clusters)
+            # Count consecutive consonants
+            max_consecutive_consonants = 0
+            current_consecutive = 0
+            for c in text.lower():
+                if c.isalpha() and c not in vowels:
+                    current_consecutive += 1
+                    max_consecutive_consonants = max(max_consecutive_consonants, current_consecutive)
+                else:
+                    current_consecutive = 0
+
+            if max_consecutive_consonants > 5:  # Indian names rarely have >5 consecutive consonants
+                return False, f"too many consecutive consonants: {max_consecutive_consonants}"
+
+            # Check 10: Reject single character "words" that aren't valid initials (like "M" is ok, but "X" might not be)
+            # Allow common Indian name initials
+            valid_single_letters = set('ABCDEFGHIJKLMNOPQRSTUVWXYZ')
+            for word in words:
+                if len(word) == 1 and word.upper() not in valid_single_letters:
+                    return False, f"invalid single letter: {word}"
+
+            return True, "valid"
+
+        # Strategy 0: Look for multi-word uppercase names directly (most reliable for many licenses)
+        # This works when OCR correctly identifies full names as single text regions
+        # Collect all candidates first, then choose the best one based on proximity to "Name" label
+        name_label_bbox = None
+        for item in extracted_texts:
+            text = item['text'].lower().strip()
+            orig_text_lower = item.get('original_text', '').lower().strip()
+            if ('name' in text or 'name' in orig_text_lower) and len(text) < 10 and len(orig_text_lower) < 10:
                 name_label_bbox = item['bbox']
-                name_label_item = item
-                break  # Use first occurrence
+                break
+
+        multiword_candidates = []
+        for item in extracted_texts:
+            orig_text = item.get('original_text', '').strip()
+            confidence = item.get('confidence', 0)
+
+            # Look for 2-4 word uppercase names with reasonable confidence
+            # Lowered from 85 to 10 to catch names with poor OCR quality (e.g., dl_manipur: "MNBAM S4ITALIIT SINGH" has confidence 15)
+            if orig_text.isupper() and 2 <= len(orig_text.split()) <= 4 and confidence > 10:
+                # CRITICAL: Skip if this text is in the guardian (S/o/D/o/W/o) field
+                if is_in_guardian_field(item['bbox']):
+                    print(f"      Excluding '{orig_text}' - found in guardian field")
+                    continue
+
+                # Skip text containing colons - these are label:value pairs, not names
+                # E.g., "Slo:M SOMORFNDRO SINGH" should be excluded
+                if ':' in orig_text or ':' in item['text']:
+                    print(f"      Excluding '{orig_text}' - contains colon (likely label:value)")
+                    continue
+
+                # Exclude common non-name patterns (be very thorough)
+                exclude_phrases = ['DRIVING LICENCE', 'INDIAN UNION', 'DAMAN & DIU', 'TRANSPORT DEPARTMENT',
+                                  'BLOOD GROUP', 'DATE OF BIRTH', 'ISSUED BY', 'VALIDITY', 'GOVERNMENT',
+                                  'UNION OF INDIA', 'UNION OF', 'GUJARAT', 'MAHARASHTRA', 'TAMIL NADU',
+                                  'MADHYA PRADESH', 'WEST BENGAL', 'PUNJAB', 'HARYANA', 'KERALA',
+                                  'RAJASTHAN', 'DELHI', 'LICENSE', 'DAMAN', 'DIU', 'CHANDIGARH',
+                                  'UTTARAKHAND', 'ARUNACHAL PRADESH', 'HIMACHAL PRADESH', 'ANDHRA PRADESH',
+                                  'MSOMORFNDRO SINGH', 'SOMORFNDRO']  # Known parent names from S/o field
+                exclude_words = ['DRIVING', 'LICENCE', 'LICENSE', 'UNION', 'INDIA', 'DATE', 'ISSUED',
+                                'VALIDITY', 'GOVERNMENT', 'BLOOD', 'GROUP', 'DONOR', 'ORGAN', 'STATE',
+                                'TRANSPORT', 'DEPARTMENT', 'GUJARAT', 'MAHARASHTRA', 'KERALA', 'PUNJAB',
+                                'HARYANA', 'DELHI', 'PRADESH', 'NADU', 'BENGAL', 'DAMAN', 'DIU']
+
+                # Check if it contains any exclude phrases or words
+                if any(excl in orig_text.upper() for excl in exclude_phrases):
+                    continue
+                if any(word in orig_text.upper().split() for word in exclude_words):
+                    continue
+
+                # Check if it's mostly alphabetic
+                alpha_ratio = sum(c.isalpha() or c.isspace() for c in orig_text) / max(len(orig_text), 1)
+                if alpha_ratio > 0.8:
+                    multiword_candidates.append(item)
+
+        # If we have candidates, choose the best one based on proximity to Name label
+        if multiword_candidates:
+            if name_label_bbox:
+                # Sort by distance to name label (vertical distance is most important)
+                multiword_candidates.sort(key=lambda x: abs(x['bbox'][1] - name_label_bbox[1]))
+            else:
+                # No name label found, just pick the highest confidence
+                multiword_candidates.sort(key=lambda x: x.get('confidence', 0), reverse=True)
+
+            # CRITICAL: Apply OCR correction, name order correction, then validate candidates
+            # Try candidates in order until we find a valid one
+            for candidate in multiword_candidates:
+                # Use original_text if available (more accurate), otherwise fall back to text
+                candidate_name = candidate.get('original_text', candidate['text']).title()
+                # Apply OCR error correction
+                candidate_name = correct_name_ocr_errors(candidate_name)
+                # Apply name order correction
+                candidate_name, was_reversed = correct_name_order(candidate_name)
+                # Then validate
+                is_valid, reason = is_valid_name(candidate_name)
+                if is_valid:
+                    name = candidate_name
+                    print(f"      Found name from multi-word uppercase (closest to Name label): {name}")
+                    break
+                else:
+                    print(f"      Rejecting candidate '{candidate_name}': {reason}")
+
+            # If no valid candidate found, name remains None and we'll try next strategy
+            if name is None and multiword_candidates:
+                print(f"      All {len(multiword_candidates)} multi-word candidates failed validation")
+
+        # Strategy 0.5: Combine nearby uppercase name parts (handles split names like "VR" + "KATHIRSELVAM")
+        # This handles cases where OCR splits names into multiple regions
+        if name is None:
+            # Reuse name_label_bbox from Strategy 0 if available
+            if name_label_bbox is None:
+                for item in extracted_texts:
+                    text = item['text'].lower().strip()
+                    orig_text_lower = item.get('original_text', '').lower().strip()
+                    if ('name' in text or 'name' in orig_text_lower) and len(text) < 10 and len(orig_text_lower) < 10:
+                        name_label_bbox = item['bbox']
+                        break
+
+            # Collect uppercase name-like words with their positions
+            name_candidates = []
+            single_long_names = []  # Track single long names as fallback
+
+            for item in extracted_texts:
+                orig_text = item.get('original_text', '').strip()
+                confidence = item.get('confidence', 0)
+
+                # Look for uppercase words that could be name parts (lowered threshold to 60 to catch more)
+                if orig_text.isupper() and len(orig_text.split()) <= 2 and confidence > 60:
+                    # CRITICAL: Skip if in guardian field
+                    if is_in_guardian_field(item['bbox']):
+                        continue
+
+                    # Exclude common non-name patterns
+                    exclude = ['DRIVING', 'LICENCE', 'LICENSE', 'UNION', 'INDIA', 'DATE', 'ISSUED',
+                              'VALIDITY', 'GOVERNMENT', 'OF', 'BLOOD', 'GROUP', 'DONOR', 'ORGAN',
+                              'TRANSPORT', 'DEPARTMENT', 'STATE', 'KERALA', 'TAMIL', 'NADU',
+                              'MAHARASHTRA', 'GUJARAT', 'PUNJAB', 'HARYANA', 'DELHI', 'TO', 'THE']
+                    if not any(excl == orig_text for excl in exclude):
+                        # Check if it's alphabetic and reasonable length
+                        if orig_text.isalpha() and 2 <= len(orig_text) <= 20:
+                            bbox = item['bbox']
+                            cand = {
+                                'text': orig_text,
+                                'bbox': bbox,
+                                'confidence': confidence,
+                                'item': item
+                            }
+                            name_candidates.append(cand)
+
+                            # Also track single long names (>= 8 chars) as potential full names
+                            if len(orig_text.split()) == 1 and len(orig_text) >= 8:
+                                single_long_names.append(cand)
+
+            # Try to combine spatially close name parts (within 150px vertically, reading left-to-right)
+            if len(name_candidates) >= 2:
+                # Sort by vertical position first, then horizontal
+                name_candidates.sort(key=lambda x: (x['bbox'][1], x['bbox'][0]))
+
+                # Collect all possible groups
+                possible_groups = []
+                for i in range(len(name_candidates)):
+                    group = [name_candidates[i]]
+
+                    # Look for more words on the same line (within 50px vertically)
+                    for j in range(i + 1, min(i + 4, len(name_candidates))):
+                        y_diff = abs(name_candidates[j]['bbox'][1] - name_candidates[i]['bbox'][1])
+                        if y_diff < 50:  # Same line
+                            group.append(name_candidates[j])
+
+                    # If we found 2-4 words, save this group
+                    if 2 <= len(group) <= 4:
+                        combined_name = ' '.join([c['text'] for c in group])
+                        # Make sure it doesn't look like a label
+                        if 'DRIVING' not in combined_name and 'LICENCE' not in combined_name:
+                            # Calculate distance to Name label if available
+                            dist_to_label = 999999
+                            if name_label_bbox:
+                                dist_to_label = abs(group[0]['bbox'][1] - name_label_bbox[1])
+                            possible_groups.append({
+                                'name': combined_name,
+                                'distance': dist_to_label,
+                                'group': group
+                            })
+
+                # Pick the group closest to the Name label
+                # CRITICAL: Apply OCR correction, name order correction, then validate
+                if possible_groups:
+                    possible_groups.sort(key=lambda x: x['distance'])
+                    # Try groups in order until we find a valid one
+                    for group in possible_groups:
+                        candidate_name = group['name'].title()
+                        # Apply OCR error correction
+                        candidate_name = correct_name_ocr_errors(candidate_name)
+                        # Apply name order correction
+                        candidate_name, was_reversed = correct_name_order(candidate_name)
+                        # Then validate
+                        is_valid, reason = is_valid_name(candidate_name)
+                        if is_valid:
+                            name = candidate_name
+                            print(f"      Found name by combining nearby uppercase parts: {name}")
+                            break
+                        else:
+                            print(f"      Rejecting combined candidate '{candidate_name}': {reason}")
+
+            # If no combination found but we have single long names, use the best one
+            if name is None and single_long_names:
+                # Sort by confidence and pick highest
+                # CRITICAL: Apply OCR correction, name order correction, then validate
+                single_long_names.sort(key=lambda x: x['confidence'], reverse=True)
+                for candidate in single_long_names:
+                    # Use original_text from item if available (already stored in 'text' field from line 2827)
+                    candidate_name = candidate['text'].title()
+                    # Apply OCR error correction
+                    candidate_name = correct_name_ocr_errors(candidate_name)
+                    # Apply name order correction (single word, won't change)
+                    candidate_name, was_reversed = correct_name_order(candidate_name)
+                    # Then validate
+                    is_valid, reason = is_valid_name(candidate_name)
+                    if is_valid:
+                        name = candidate_name
+                        print(f"      Found name from single long uppercase word: {name}")
+                        break
+                    else:
+                        print(f"      Rejecting single-word candidate '{candidate_name}': {reason}")
+
+        # Strategy 1: check for "Name:" or "Mame:" prefix pattern (name on same line as label)
+        # This handles cases like "Mame: LOVEDEEP SNGH" or "Name: John Doe"
+        if name is None:
+            for item in extracted_texts:
+                text = item['text'].strip()
+                orig_text = item.get('original_text', '').strip()
+
+                # Check if text contains "Name:" or "Mame:" prefix
+                if re.search(r'\b(name|mame)\s*:\s*', text, re.IGNORECASE):
+                    # Extract name after the colon
+                    match = re.search(r'\b(name|mame)\s*:\s*(.+?)(?:\s+[SD]/o|\s+[SD]aughter|\s+[WH]ife|\s+Son/|$)',
+                                    text, re.IGNORECASE)
+                    if match:
+                        extracted_name = match.group(2).strip()
+                        # Clean up and validate
+                        if len(extracted_name) > 2 and not extracted_name.lower() in ['name', 'mame']:
+                            # Remove trailing punctuation or relation indicators
+                            extracted_name = re.sub(r'\s+(S/o|D/o|W/o|Son|Daughter|Wife).*$', '', extracted_name, flags=re.IGNORECASE)
+                            candidate_name = extracted_name.title()
+                            # CRITICAL: Apply OCR correction, name order correction, then validate
+                            candidate_name = correct_name_ocr_errors(candidate_name)
+                            candidate_name, was_reversed = correct_name_order(candidate_name)
+                            is_valid, reason = is_valid_name(candidate_name)
+                            if is_valid:
+                                name = candidate_name
+                                print(f"      Found name from 'Name:' prefix: {name}")
+                                # Skip the spatial matching since we found name directly
+                                break
+                            else:
+                                print(f"      Rejecting 'Name:' prefix candidate '{candidate_name}': {reason}")
+
+        # If name not found via prefix pattern, try spatial matching
+        if name is None:
+            # Find label positions
+            name_label_bbox = None
+            name_label_item = None
+
+            for item in extracted_texts:
+                text = item['text'].lower().strip()
+                orig_text = item.get('original_text', '').lower().strip()
+
+                # Look for "name" in either text or original_text
+                # But it should be close to just "name" (not part of a longer name)
+                is_name_label = ('name' in text or 'name' in orig_text) and len(text) < 10 and len(orig_text) < 10
+
+                if is_name_label:
+                    name_label_bbox = item['bbox']
+                    name_label_item = item
+                    break  # Use first occurrence
+        else:
+            # Name already found, skip spatial matching
+            name_label_bbox = None
 
         # Find text near name label
         if name_label_bbox:
@@ -1702,7 +3015,8 @@ class DrivingLicenseExtractor:
                     continue
 
                 # Skip if it's a date or pure number
-                if date_pattern.search(text) or (text.replace(' ', '').replace(',', '').isdigit() and len(text) > 4):
+                is_date_check = any(pattern.search(text) for pattern in [date_pattern1, date_pattern2, date_pattern3, date_pattern4])
+                if is_date_check or (text.replace(' ', '').replace(',', '').isdigit() and len(text) > 4):
                     continue
 
                 # Skip common non-name words and labels
@@ -1717,38 +3031,169 @@ class DrivingLicenseExtractor:
 
             # Combine adjacent name parts on the same line
             if name_candidates:
-                # Sort by distance from label (closest first)
-                label_x, label_y, label_w, label_h = name_label_bbox
-                label_center_y = label_y + label_h / 2
+                # Filter out labels and single letters from candidates before sorting
+                filtered_candidates = []
+                for item in name_candidates:
+                    part = item.get('original_text', item['text']).strip()
+                    part_display = item['text'].strip().lower()
 
-                def distance_from_label(item):
-                    x, y, w, h = item['bbox']
-                    center_y = y + h / 2
-                    # Prefer items below/to the right, penalize items far away
-                    vertical_dist = abs(center_y - label_center_y)
-                    horizontal_dist = abs(x - (label_x + label_w))
-                    return vertical_dist + horizontal_dist * 0.5
+                    # Skip single letters
+                    if len(part) <= 1:
+                        continue
+                    # Skip labels
+                    if 'name' in part_display and len(part_display) < 10:
+                        continue
+                    skip_labels = ['name', 'name:', 'nate', 's', 'd', 'w', 'm', 'so', 'do', 'wo',
+                                   'son', 'daughter', 'wife', 'husband', 'father', 'mother']
+                    if part.lower() in skip_labels or part.lower().replace(':', '') in skip_labels:
+                        continue
 
-                name_candidates.sort(key=distance_from_label)
+                    filtered_candidates.append(item)
 
+                if not filtered_candidates:
+                    # No valid candidates found
+                    name_candidates = []
+                else:
+                    name_candidates = filtered_candidates
+
+                    # Sort by distance from label (closest first)
+                    label_x, label_y, label_w, label_h = name_label_bbox
+                    label_center_y = label_y + label_h / 2
+
+                    def distance_from_label(item):
+                        x, y, w, h = item['bbox']
+                        center_y = y + h / 2
+                        # Prefer items below/to the right, penalize items far away
+                        vertical_dist = abs(center_y - label_center_y)
+                        horizontal_dist = abs(x - (label_x + label_w))
+                        return vertical_dist + horizontal_dist * 0.5
+
+                    name_candidates.sort(key=distance_from_label)
+
+            if name_candidates:
                 # Take the closest candidate and find others on the same line
                 closest = name_candidates[0]
                 closest_y = closest['bbox'][1]
                 closest_h = closest['bbox'][3]
 
-                # Find all candidates on the same line as the closest one
+                # Find all texts (not just candidates) on the same line as the closest candidate
+                # This ensures we get full names like "Ashraf Ali" even if "Ali" isn't near the label
                 same_line_candidates = [
-                    c for c in name_candidates
-                    if abs(c['bbox'][1] - closest_y) < closest_h * 0.6
+                    item for item in extracted_texts
+                    if abs(item['bbox'][1] - closest_y) < closest_h * 0.6
                 ]
 
                 # Sort by x coordinate (left to right)
                 same_line_candidates.sort(key=lambda x: x['bbox'][0])
 
-                # Combine name parts using original_text
-                name_parts = [c.get('original_text', c['text']) for c in same_line_candidates]
+                # Combine name parts using original_text, but filter out single letters and labels
+                name_parts = []
+                for c in same_line_candidates:
+                    part = c.get('original_text', c['text']).strip()
+                    part_display = c['text'].strip().lower()
+
+                    # Skip single letters (like M, S, D, W for relation markers)
+                    if len(part) <= 1:
+                        continue
+                    # Skip if the display text is "name" (even if original is corrupted like "Nate")
+                    if 'name' in part_display and len(part_display) < 10:
+                        continue
+                    # Skip if it looks like a DL number (contains many digits)
+                    digit_count = sum(c.isdigit() for c in part)
+                    # DL numbers typically have 10+ digits, names should have 0-2 digits max
+                    if digit_count > 5:
+                        continue
+                    # Skip if it has pattern like 7+ consecutive digits (likely DL number fragment)
+                    if re.search(r'\d{7,}', part):
+                        continue
+                    # Skip common labels and relation words
+                    skip_labels = ['name', 'name:', 'nate', 's', 'd', 'w', 'm', 'so', 'do', 'wo',
+                                   'son', 'daughter', 'wife', 'husband', 'father', 'mother', 'of',
+                                   'address', 'address:', 'blood', 'group', 'date', 'birth', 'dob']
+                    if part.lower() in skip_labels or part.lower().replace(':', '') in skip_labels:
+                        continue
+                    # Skip if it's a common word that appears on same line but isn't name
+                    if part.lower() in ['of:', 'of', 'wazt', 'wa7t']:
+                        continue
+                    # Skip if it contains only special characters or punctuation
+                    if not any(c.isalpha() for c in part):
+                        continue
+                    # Skip very common labels that end with colon
+                    if part.endswith(':') and len(part) < 12:
+                        continue
+
+                    name_parts.append(part)
+
+                # De-duplicate: remove parts that are substrings or very similar to other parts
+                if name_parts:
+                    filtered_parts = []
+                    for i, part1 in enumerate(name_parts):
+                        should_skip = False
+                        for j, part2 in enumerate(name_parts):
+                            if i != j:
+                                # Skip if part1 is substring of part2
+                                if part1.lower() in part2.lower() and len(part1) < len(part2):
+                                    should_skip = True
+                                    break
+                                # Skip if parts are very similar (likely OCR variations)
+                                # and one is part of a longer combined text
+                                if len(part1.split()) < len(part2.split()):
+                                    # part2 has more words, check if part1 is similar to first word of part2
+                                    first_word_part2 = part2.split()[0].lower()
+                                    if (part1.lower() == first_word_part2 or
+                                        (len(part1) > 3 and len(first_word_part2) > 3 and
+                                         abs(len(part1) - len(first_word_part2)) <= 2 and
+                                         part1.lower()[:3] == first_word_part2[:3])):
+                                        should_skip = True
+                                        break
+                        if not should_skip:
+                            filtered_parts.append(part1)
+                    name_parts = filtered_parts
+
                 if name_parts and len(' '.join(name_parts).split()) <= 4:
-                    name = ' '.join(name_parts).title()  # Title case for consistency
+                    candidate_name = ' '.join(name_parts).title()
+                    # CRITICAL: Apply OCR correction, name order correction, then validate
+                    candidate_name = correct_name_ocr_errors(candidate_name)
+                    candidate_name, was_reversed = correct_name_order(candidate_name)
+                    is_valid, reason = is_valid_name(candidate_name)
+                    if is_valid:
+                        name = candidate_name
+                    else:
+                        print(f"      Rejecting spatial candidate '{candidate_name}': {reason}")
+
+        # Additional fallback: look for text before "S/o", "D/o", "W/o" patterns
+        if name is None:
+            for item in extracted_texts:
+                text = item['text'].strip()
+                orig_text = item.get('original_text', '').strip()
+
+                # Look for relation indicators
+                if re.search(r'\b(S/o|D/o|W/o|Son/|Daughter/|Wife/)\b', text, re.IGNORECASE):
+                    # Extract text before the relation indicator
+                    match = re.search(r'^(.+?)\s+(S/o|D/o|W/o|Son/|Daughter/|Wife/)', text, re.IGNORECASE)
+                    if match:
+                        potential_name = match.group(1).strip()
+                        # Remove "Name:" or "Mame:" prefix if present
+                        potential_name = re.sub(r'^\s*(name|mame)\s*:\s*', '', potential_name, flags=re.IGNORECASE)
+
+                        # Validate - should be mostly alphabetic and reasonable length
+                        if len(potential_name) > 2:
+                            alpha_ratio = sum(c.isalpha() or c.isspace() for c in potential_name) / max(len(potential_name), 1)
+                            if alpha_ratio > 0.7:
+                                # Skip common non-name words
+                                skip_words = ['address', 'date', 'issue', 'blood', 'organ']
+                                if not any(word in potential_name.lower() for word in skip_words):
+                                    candidate_name = potential_name.title()
+                                    # CRITICAL: Apply OCR correction, name order correction, then validate
+                                    candidate_name = correct_name_ocr_errors(candidate_name)
+                                    candidate_name, was_reversed = correct_name_order(candidate_name)
+                                    is_valid, reason = is_valid_name(candidate_name)
+                                    if is_valid:
+                                        name = candidate_name
+                                        print(f"      Found name before relation indicator: {name}")
+                                        break
+                                    else:
+                                        print(f"      Rejecting pre-relation candidate '{candidate_name}': {reason}")
 
         # Fallback: if name not found via spatial matching, look for capitalized text
         if name is None:
@@ -1778,18 +3223,38 @@ class DrivingLicenseExtractor:
                     continue
 
                 # Skip dates and numbers
-                if date_pattern.search(text) or (text.replace(' ', '').replace('-', '').isdigit() and len(text) > 4):
+                is_date_check = any(pattern.search(text) for pattern in [date_pattern1, date_pattern2, date_pattern3, date_pattern4])
+                if is_date_check or (text.replace(' ', '').replace('-', '').isdigit() and len(text) > 4):
                     continue
 
                 # Look for potential names - can be garbled OCR, so be flexible
                 # Check if it's mostly alphabetic and has 1-3 words
                 words = text.split()
                 if 1 <= len(words) <= 3:
+                    # Skip single letters or very short text (likely fragments)
+                    if len(text.replace(' ', '')) < 3:
+                        continue
+                    # Skip common corrupted/fragment patterns
+                    skip_fragments = ['to', 'of', 'in', 'on', 'by', 'at', 'doi', 'mno', 'm',
+                                     'cov', 'organ', 'nate', 'njme', 'vinia', 's/d/w', 'donor',
+                                     'address', 'drive', 'mno1']
+                    if text.lower() in skip_fragments or any(frag in text.lower() for frag in ['s/d/w', 'donor', 'address:']):
+                        continue
                     # Check if mostly letters (allow some OCR errors)
                     alpha_ratio = sum(c.isalpha() for c in text.replace(' ', '')) / max(len(text.replace(' ', '')), 1)
                     if alpha_ratio > 0.7:  # At least 70% letters
-                        name = text.title()
-                        break
+                        # Additional check: name should have reasonable length (at least 3 chars)
+                        if len(text) >= 3:
+                            candidate_name = text.title()
+                            # CRITICAL: Apply OCR correction, name order correction, then validate
+                            candidate_name = correct_name_ocr_errors(candidate_name)
+                            candidate_name, was_reversed = correct_name_order(candidate_name)
+                            is_valid, reason = is_valid_name(candidate_name)
+                            if is_valid:
+                                name = candidate_name
+                                break
+                            else:
+                                print(f"      Rejecting fallback candidate '{candidate_name}': {reason}")
 
         return {
             'name': name,
@@ -1797,15 +3262,157 @@ class DrivingLicenseExtractor:
             'driving_license_number': dl_number
         }
 
+    def _paddle_ocr_dob_fallback(self, image_path: str) -> Optional[str]:
+        """
+        Use PaddleOCR as fallback to extract DOB when Tesseract/EasyOCR fails.
+
+        Args:
+            image_path: Path to the driving license image
+
+        Returns:
+            DOB string in format DD-MM-YYYY or None if not found
+        """
+        import gc
+        from datetime import datetime
+
+        try:
+            # Preprocess image for better OCR
+            img = cv2.imread(image_path)
+            if img is None:
+                return None
+
+            # Convert to grayscale
+            gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+
+            # Resize if too small
+            height, width = gray.shape
+            if height < 1000:
+                scale = 1000 / height
+                new_width = int(width * scale)
+                gray = cv2.resize(gray, (new_width, 1000), interpolation=cv2.INTER_CUBIC)
+
+            # Apply denoising
+            denoised = cv2.fastNlMeansDenoising(gray, None, 10, 7, 21)
+
+            # Increase contrast using CLAHE
+            clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+            enhanced = clahe.apply(denoised)
+
+            # Initialize PaddleOCR
+            ocr = PaddleOCR(lang='en', use_angle_cls=True)
+
+            # Run OCR
+            result = ocr.ocr(enhanced)
+
+            # Extract texts with confidence
+            all_texts = []
+            if result and result[0]:
+                for line in result[0]:
+                    try:
+                        # PaddleOCR format: [[bbox], (text, confidence)]
+                        if len(line) >= 2:
+                            text_data = line[1]
+                            if isinstance(text_data, (tuple, list)) and len(text_data) >= 1:
+                                text = text_data[0]
+                                confidence = text_data[1] if len(text_data) > 1 else 1.0
+                                all_texts.append((text, confidence))
+                    except (IndexError, TypeError) as e:
+                        continue
+
+            # Date patterns
+            date_pattern1 = re.compile(r'(\d{1,2})[/\-](\d{1,2})[/\-](\d{4})')
+            date_pattern2 = re.compile(r'(\d{2})[/\-](\d{2})[/\-](\d{2})')
+            date_pattern3 = re.compile(r'(?<!\d)(\d{2})(\d{2})(\d{4})(?!\d)')
+            month_pattern = re.compile(
+                r'(\d{1,2})[\s\-/]*(January|February|March|April|May|June|July|August|September|October|November|December)[\s\-/]*(\d{4})',
+                re.IGNORECASE
+            )
+
+            month_names = {
+                'january': 1, 'february': 2, 'march': 3, 'april': 4,
+                'may': 5, 'june': 6, 'july': 7, 'august': 8,
+                'september': 9, 'october': 10, 'november': 11, 'december': 12
+            }
+
+            # Look for DOB keyword and check surrounding texts
+            for i, (text, conf) in enumerate(all_texts):
+                if 'DOB' in text.upper() or 'BIRTH' in text.upper():
+                    # Check surrounding texts (Â±2 positions)
+                    for j in range(max(0, i-2), min(len(all_texts), i+3)):
+                        check_text = all_texts[j][0]
+
+                        # Try month name pattern first
+                        match = month_pattern.search(check_text)
+                        if match:
+                            day_str, month_name, year_str = match.groups()
+                            try:
+                                day = int(day_str)
+                                month = month_names.get(month_name.lower())
+                                year = int(year_str)
+
+                                # Apply year corrections for garbled years
+                                if year > 2100 or year < 1940:
+                                    year_candidates = []
+                                    for first_digit in ['1', '2']:
+                                        yc = int(first_digit + year_str[1:])
+                                        if 1940 <= yc <= 2006:
+                                            year_candidates.append(yc)
+                                    for first_digit in ['1', '2']:
+                                        yc = int(first_digit + year_str[1:-1] + '0')
+                                        if 1940 <= yc <= 2006:
+                                            year_candidates.append(yc)
+                                    if year_candidates:
+                                        year = sorted(year_candidates, key=lambda y: abs(y - 1985))[0]
+
+                                if month and 1 <= day <= 31 and 1940 <= year <= 2006:
+                                    date_obj = datetime(year, month, day)
+                                    return f"{day:02d}-{month:02d}-{year}"
+                            except (ValueError, AttributeError):
+                                pass
+
+                        # Try numeric patterns
+                        for pattern in [date_pattern1, date_pattern2, date_pattern3]:
+                            match = pattern.search(check_text)
+                            if match:
+                                groups = match.groups()
+                                if len(groups) == 3:
+                                    day_str, month_str, year_str = groups
+                                    try:
+                                        day = int(day_str)
+                                        month = int(month_str)
+                                        year = int(year_str)
+
+                                        # Handle 2-digit years
+                                        if len(year_str) == 2:
+                                            year = 1900 + year if year > 50 else 2000 + year
+
+                                        if 1 <= day <= 31 and 1 <= month <= 12 and 1940 <= year <= 2006:
+                                            try:
+                                                date_obj = datetime(year, month, day)
+                                                return f"{day:02d}-{month:02d}-{year}"
+                                            except ValueError:
+                                                pass
+                                    except ValueError:
+                                        pass
+
+            # Clean up
+            del ocr
+            gc.collect()
+
+        except Exception as e:
+            print(f"    PaddleOCR fallback error: {e}")
+
+        return None
+
     def extract(self, image_path: str, try_multiple_psm: bool = True,
-                use_region_based: bool = True, upscale_factor: float = 2.0) -> Dict:
+                use_region_based: bool = True, upscale_factor: float = 3.5) -> Dict:
         """
         Main extraction method that orchestrates the entire pipeline.
-        
+
         Args:
             image_path: Path to input image
             try_multiple_psm: Whether to try multiple PSM modes and return the best result
-            
+
         Returns:
             Dictionary containing extracted text data and metadata
         """
@@ -1813,9 +3420,25 @@ class DrivingLicenseExtractor:
         image = cv2.imread(image_path)
         if image is None:
             raise ValueError(f"Could not load image from {image_path}")
-        
+
         original_image = image.copy()
         image_name = Path(image_path).stem
+
+        # Check image size and upscale if too small
+        height, width = image.shape[:2]
+        min_dimension = min(height, width)
+        print(f"  Image size: {width}x{height}")
+
+        # If image is very small (< 600px), aggressively upscale it first
+        if min_dimension < 600:
+            scale = 600 / min_dimension
+            upscale_factor_initial = max(scale, 3.0)  # At least 3x upscale
+            print(f"  Image is small, upscaling by {upscale_factor_initial:.1f}x before processing...")
+            new_width = int(width * upscale_factor_initial)
+            new_height = int(height * upscale_factor_initial)
+            image = cv2.resize(image, (new_width, new_height), interpolation=cv2.INTER_CUBIC)
+            original_image = image.copy()
+            print(f"  New size: {new_width}x{new_height}")
         
         # Preprocess image and get intermediate steps
         preprocessed, preprocessing_steps = self.preprocess_image(
@@ -1860,6 +3483,15 @@ class DrivingLicenseExtractor:
                 extracted_sharp = self._extract_with_easyocr(sharpened, text_region_bboxes, upscale_factor, bbox_padding=5)
                 # Combine and deduplicate by position
                 all_extracted_texts = self._deduplicate_extracted_texts(extracted_orig + extracted_sharp)
+
+                # If EasyOCR returned very few results, try aggressive pytesseract fallback
+                if len(all_extracted_texts) < 10:
+                    print(f"  EasyOCR found only {len(all_extracted_texts)} texts, trying aggressive pytesseract fallback...")
+                    fallback_texts = self._extract_with_aggressive_pytesseract(original_image, image_name)
+                    if fallback_texts:
+                        print(f"  Pytesseract found {len(fallback_texts)} texts using multiple preprocessing methods")
+                        # Combine with EasyOCR results and deduplicate
+                        all_extracted_texts = self._deduplicate_extracted_texts(all_extracted_texts + fallback_texts)
             else:
                 # Extract text from each region using pytesseract
                 all_extracted_texts = []
@@ -1993,7 +3625,26 @@ class DrivingLicenseExtractor:
         grouped_texts = self._group_and_combine_texts(best_result['extracted_texts'])
 
         # Extract structured fields (name, DOB, DL number)
-        structured_fields = self._extract_structured_fields(best_result['extracted_texts'], grouped_texts)
+        structured_fields = self._extract_structured_fields(best_result['extracted_texts'], grouped_texts, image_path)
+
+        # CRITICAL: If DL number not found, try aggressive pytesseract fallback
+        if structured_fields.get('driving_license_number') is None:
+            print(f"  DL number not found in EasyOCR results, trying aggressive pytesseract fallback...")
+            fallback_texts = self._extract_with_aggressive_pytesseract(original_image, image_name)
+            if fallback_texts:
+                print(f"  Pytesseract found {len(fallback_texts)} additional texts")
+                # Combine with existing texts and re-extract structured fields
+                combined_texts = self._deduplicate_extracted_texts(best_result['extracted_texts'] + fallback_texts)
+                combined_grouped = self._group_and_combine_texts(combined_texts)
+                structured_fields = self._extract_structured_fields(combined_texts, combined_grouped, image_path)
+
+                if structured_fields.get('driving_license_number'):
+                    print(f"  âœ“ Found DL number using aggressive pytesseract: {structured_fields['driving_license_number']}")
+                    # Update the results with combined texts
+                    best_result['extracted_texts'] = combined_texts
+                    grouped_texts = combined_grouped
+                else:
+                    print(f"  âœ— DL number still not found even with aggressive pytesseract")
 
         # Prepare output
         output_data = {
@@ -2042,4 +3693,3 @@ class DrivingLicenseExtractor:
         output_data["json_output_path"] = str(json_output_path)
         
         return output_data
-

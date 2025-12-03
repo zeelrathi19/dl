@@ -1,263 +1,309 @@
 {
-  "image_path": "dl1.jpg",
+  "image_path": "input/dl1.jpg",
   "extracted_texts": [
     {
       "bbox": [
-        208,
-        40,
-        119,
-        39
+        518,
+        136,
+        455,
+        87
       ],
-      "text": "30003278",
-      "original_text": "30003278",
+      "text": "20130003278",
+      "original_text": "20130003278",
       "confidence": 100.0
     },
     {
       "bbox": [
-        138,
-        112,
-        86,
-        28
+        636,
+        1,
+        291,
+        150
       ],
-      "text": "23/09/2013",
-      "original_text": "23/09/2013",
-      "confidence": 99.98
+      "text": "Driving",
+      "original_text": "Driving",
+      "confidence": 99.99
     },
     {
       "bbox": [
-        210,
-        0,
-        188,
-        54
+        903,
+        23,
+        276,
+        106
       ],
-      "text": "Driving Licence",
-      "original_text": "Driving Licence",
+      "text": "Licence",
+      "original_text": "Licence",
       "confidence": 99.96
     },
     {
       "bbox": [
-        28,
-        208,
-        86,
-        30
+        1244,
+        32,
+        102,
+        76
+      ],
+      "text": "On",
+      "original_text": "AN",
+      "confidence": 99.94
+    },
+    {
+      "bbox": [
+        92,
+        634,
+        242,
+        74
       ],
       "text": "Ashraf",
       "original_text": "ASHRAF",
-      "confidence": 99.95
+      "confidence": 99.94
     },
     {
       "bbox": [
-        110,
-        208,
-        40,
-        30
+        417,
+        340,
+        248,
+        64
+      ],
+      "text": "23/09/2013",
+      "original_text": "23/09/2013",
+      "confidence": 99.89
+    },
+    {
+      "bbox": [
+        336,
+        634,
+        109,
+        76
       ],
       "text": "Ali",
       "original_text": "ALI",
-      "confidence": 99.87
+      "confidence": 99.78
     },
     {
       "bbox": [
-        172,
-        44,
-        52,
-        30
+        1363,
+        39,
+        98,
+        66
       ],
-      "text": "201",
-      "original_text": "201",
-      "confidence": 99.52
+      "text": "Nt",
+      "original_text": "NT",
+      "confidence": 98.81
     },
     {
       "bbox": [
-        26,
-        264,
-        132,
-        30
+        91,
+        803,
+        373,
+        74
       ],
       "text": "Mohammed Ali",
       "original_text": "MOHAMMED ALI",
-      "confidence": 99.08
+      "confidence": 98.57
     },
     {
       "bbox": [
-        244,
-        100,
-        108,
-        28
-      ],
-      "text": "022/09/2033",
-      "original_text": "022/09/2033",
-      "confidence": 98.61
-    },
-    {
-      "bbox": [
-        138,
-        164,
-        86,
-        26
-      ],
-      "text": "20/12/1987",
-      "original_text": "20/12/1987",
-      "confidence": 97.82
-    },
-    {
-      "bbox": [
-        108,
-        12,
-        116,
-        30
-      ],
-      "text": "Union Of India",
-      "original_text": "UNION OF INDIA",
-      "confidence": 96.95
-    },
-    {
-      "bbox": [
-        168,
-        39,
-        161,
-        40
-      ],
-      "text": "20.130003278",
-      "original_text": "20.130003278",
-      "confidence": 91.0
-    },
-    {
-      "bbox": [
-        107,
-        41,
-        66,
-        34
+        331,
+        137,
+        176,
+        82
       ],
       "text": "Anoi",
       "original_text": "ANO1",
-      "confidence": 70.62
+      "confidence": 92.8
     },
     {
       "bbox": [
-        264,
-        156,
-        32,
-        24
-      ],
-      "text": "Date",
-      "original_text": "At",
-      "confidence": 60.1
-    },
-    {
-      "bbox": [
-        58,
-        182,
-        44,
-        24
-      ],
-      "text": "Name",
-      "original_text": "Nore",
-      "confidence": 55.26
-    },
-    {
-      "bbox": [
-        126,
-        240,
-        138,
-        26
-      ],
-      "text": "/ Sondaughter/Wife of",
-      "original_text": "/ SorDaughter/Wife of",
-      "confidence": 44.89
-    },
-    {
-      "bbox": [
-        138,
-        100,
-        40,
-        24
-      ],
-      "text": "Date",
-      "original_text": "Daze",
-      "confidence": 44.06
-    },
-    {
-      "bbox": [
-        148,
-        152,
-        72,
-        24
-      ],
-      "text": "date 0f Birth",
-      "original_text": "ate 0f Birh",
-      "confidence": 39.79
-    },
-    {
-      "bbox": [
-        264,
-        142,
-        80,
-        24
+        801,
+        427,
+        226,
+        63
       ],
       "text": "Blood Group",
-      "original_text": "Bluod Group",
-      "confidence": 39.02
+      "original_text": "Blood Group",
+      "confidence": 91.86
+    },
+    {
+      "bbox": [
+        417,
+        497,
+        246,
+        64
+      ],
+      "text": "20/12/1987",
+      "original_text": "20/12/1987",
+      "confidence": 85.95
+    },
+    {
+      "bbox": [
+        799,
+        471,
+        78,
+        60
+      ],
+      "text": "A+",
+      "original_text": "A+",
+      "confidence": 84.54
+    },
+    {
+      "bbox": [
+        177,
+        551,
+        122,
+        54
+      ],
+      "text": "Name:",
+      "original_text": "Name:",
+      "confidence": 80.09
+    },
+    {
+      "bbox": [
+        789,
+        263,
+        266,
+        122
+      ],
+      "text": "22/0912033",
+      "original_text": "22/0912033",
+      "confidence": 78.88
+    },
+    {
+      "bbox": [
+        335,
+        44,
+        333,
+        78
+      ],
+      "text": "Union Of India",
+      "original_text": "UNION OF INDIA",
+      "confidence": 75.78
+    },
+    {
+      "bbox": [
+        385,
+        725,
+        396,
+        64
+      ],
+      "text": "! Daughter Wife of",
+      "original_text": "! SarDaughter Wife of",
+      "confidence": 44.33
+    },
+    {
+      "bbox": [
+        425,
+        301,
+        228,
+        60
+      ],
+      "text": "Date: issue",
+      "original_text": "Dae: cfissue",
+      "confidence": 31.98
+    },
+    {
+      "bbox": [
+        103,
+        561,
+        72,
+        42
+      ],
+      "text": "M",
+      "original_text": "M",
+      "confidence": 30.15
+    },
+    {
+      "bbox": [
+        421,
+        459,
+        226,
+        58
+      ],
+      "text": "Date 0f In",
+      "original_text": "Date 0f Birin",
+      "confidence": 29.01
+    },
+    {
+      "bbox": [
+        282,
+        730,
+        120,
+        50
+      ],
+      "text": "Wa7t",
+      "original_text": "Wa7T",
+      "confidence": 14.19
+    },
+    {
+      "bbox": [
+        422,
+        424,
+        162,
+        54
+      ],
+      "text": "Vr4",
+      "original_text": "VR4",
+      "confidence": 12.3
     }
   ],
   "grouped_texts": [
     {
       "bbox": [
-        107,
-        0,
-        291,
-        190
+        335,
+        1,
+        1126,
+        560
       ],
-      "text": "Anoi Union Of India 20.130003278 201 30003278 Driving Licence | Date 23/09/2013 022/09/2033 | date 0f Birth Blood Group Date | 20/12/1987",
-      "confidence": 79.5,
-      "components": 13,
+      "text": "Union Of India Driving Licence On Nt | Anoi 20130003278 | 23/09/2013 Date: issue 22/0912033 | Date 0f In Vr4 A+ Blood Group | 20/12/1987",
+      "confidence": 80.39,
+      "components": 15,
       "component_texts": [
-        "Anoi Union Of India 20.130003278 201 30003278 Driving Licence",
-        "Date 23/09/2013 022/09/2033",
-        "date 0f Birth Blood Group Date",
+        "Union Of India Driving Licence On Nt",
+        "Anoi 20130003278",
+        "23/09/2013 Date: issue 22/0912033",
+        "Date 0f In Vr4 A+ Blood Group",
         "20/12/1987"
       ],
-      "line_count": 4
+      "line_count": 5
     },
     {
       "bbox": [
-        28,
-        182,
-        122,
-        56
+        92,
+        551,
+        353,
+        159
       ],
-      "text": "Name | Ashraf Ali",
-      "confidence": 77.58,
-      "components": 3,
+      "text": "M Name: | Ashraf Ali",
+      "confidence": 77.49,
+      "components": 4,
       "component_texts": [
-        "Name",
+        "M Name:",
         "Ashraf Ali"
       ],
       "line_count": 2
     },
     {
       "bbox": [
-        126,
-        240,
-        138,
-        26
+        282,
+        725,
+        499,
+        64
       ],
-      "text": "/ Sondaughter/Wife of",
-      "confidence": 44.89,
-      "components": 1,
+      "text": "Wa7t ! Daughter Wife of",
+      "confidence": 29.26,
+      "components": 2,
       "component_texts": [
-        "/ Sondaughter/Wife of"
+        "Wa7t",
+        "! Daughter Wife of"
       ]
     },
     {
       "bbox": [
-        26,
-        264,
-        132,
-        30
+        91,
+        803,
+        373,
+        74
       ],
       "text": "Mohammed Ali",
-      "confidence": 99.08,
+      "confidence": 98.57,
       "components": 1,
       "component_texts": [
         "Mohammed Ali"
@@ -269,121 +315,101 @@
     "dob": "20-12-1987",
     "driving_license_number": "AN0120130003278"
   },
-  "total_text_regions": 18,
+  "total_text_regions": 22,
   "total_grouped_fields": 4,
   "preprocessing_method": "sharpened_region_based",
   "psm_mode": "multiple",
-  "upscale_factor": 2.0,
+  "upscale_factor": 3.5,
   "region_based_extraction": true,
-  "regions_detected": 11,
+  "regions_detected": 9,
   "region_results": [
     {
       "region_id": 0,
       "bbox": [
-        113,
-        4,
-        280,
-        44
+        340,
+        3,
+        1116,
+        144
       ],
-      "texts_found": 3
+      "texts_found": 4
     },
     {
       "region_id": 1,
       "bbox": [
-        112,
-        44,
-        212,
-        30
+        422,
+        266,
+        627,
+        133
       ],
       "texts_found": 1
     },
     {
       "region_id": 2,
       "bbox": [
-        143,
-        105,
-        204,
-        18
+        338,
+        140,
+        630,
+        79
       ],
       "texts_found": 0
     },
     {
       "region_id": 3,
       "bbox": [
-        31,
-        209,
-        117,
-        28
+        422,
+        476,
+        450,
+        82
       ],
       "texts_found": 0
     },
     {
       "region_id": 4,
       "bbox": [
-        32,
-        268,
-        122,
-        24
+        427,
+        429,
+        595,
+        56
       ],
-      "texts_found": 0
+      "texts_found": 1
     },
     {
       "region_id": 5,
       "bbox": [
-        153,
-        157,
-        138,
-        18
+        287,
+        730,
+        489,
+        54
       ],
       "texts_found": 0
     },
     {
       "region_id": 6,
       "bbox": [
-        131,
-        245,
-        128,
-        16
+        96,
+        808,
+        363,
+        64
       ],
       "texts_found": 0
     },
     {
       "region_id": 7,
       "bbox": [
-        141,
-        115,
-        76,
-        20
+        97,
+        639,
+        343,
+        66
       ],
       "texts_found": 0
     },
     {
       "region_id": 8,
       "bbox": [
-        143,
-        169,
-        76,
-        16
-      ],
-      "texts_found": 0
-    },
-    {
-      "region_id": 9,
-      "bbox": [
-        269,
-        147,
-        70,
-        14
-      ],
-      "texts_found": 0
-    },
-    {
-      "region_id": 10,
-      "bbox": [
-        63,
-        187,
-        34,
-        14
+        105,
+        556,
+        189,
+        45
       ],
       "texts_found": 0
     }

@@ -1,5 +1,5 @@
 {
-  "image_path": "dl3.jpg",
+  "image_path": "input/dl3.jpg",
   "extracted_texts": [
     {
       "bbox": [
@@ -186,6 +186,5 @@
       ],
       "texts_found": 0
     }
-  ],
-  "text_regions_image": "output/debug/dl3_text_regions.jpg"
+  ]
 }

@@ -1,0 +1,87 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual Environment
+venv/
+ENV/
+env/
+.venv
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Git
+.git/
+.gitignore
+.gitattributes
+
+# Documentation
+*.md
+!README.md
+docs/
+
+# Tests
+tests/
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+
+# Environment variables (use docker-compose environment instead)
+.env
+.env.*
+!.env.example
+
+# Logs (will be mounted as volumes)
+logs/
+*.log
+
+# Output (will be mounted as volumes)
+output/
+*.csv
+
+# Input files (will be mounted as volumes)
+input/*.jpg
+input/*.jpeg
+input/*.png
+
+# Temporary files
+*.tmp
+temp/
+tmp/
+
+# EasyOCR models (will be downloaded in container)
+.EasyOCR/
+
+# Docker
+Dockerfile
+docker-compose.yml
+.dockerignore
+
+# CI/CD
+.github/
+.gitlab-ci.yml

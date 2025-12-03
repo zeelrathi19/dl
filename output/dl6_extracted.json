@@ -1,192 +1,93 @@
 {
-  "image_path": "dl6.jpg",
+  "image_path": "input/dl6.jpg",
   "extracted_texts": [
     {
       "bbox": [
-        274,
-        1284,
-        96,
-        46
+        696,
+        738,
+        188,
+        76
+      ],
+      "text": "Licence",
+      "original_text": "Licence",
+      "confidence": 99.99
+    },
+    {
+      "bbox": [
+        272,
+        1280,
+        100,
+        52
       ],
       "text": "Ram",
       "original_text": "RAM",
+      "confidence": 99.99
+    },
+    {
+      "bbox": [
+        520,
+        727,
+        199,
+        101
+      ],
+      "text": "Driving",
+      "original_text": "Driving",
       "confidence": 99.98
     },
     {
       "bbox": [
-        523,
-        731,
-        363,
-        94
+        891,
+        737,
+        52,
+        42
       ],
-      "text": "Driving Licence",
-      "original_text": "Driving Licence",
-      "confidence": 99.97
+      "text": "Rj",
+      "original_text": "RJ",
+      "confidence": 99.79
     },
     {
       "bbox": [
-        454,
-        821,
-        299,
-        62
+        452,
+        819,
+        301,
+        66
       ],
       "text": "20080045848",
       "original_text": "20080045848",
-      "confidence": 99.9
+      "confidence": 99.58
     },
     {
       "bbox": [
         284,
-        1149,
+        1150,
         104,
         54
       ],
       "text": "Ram",
       "original_text": "RAM",
-      "confidence": 99.7
+      "confidence": 99.48
     },
     {
       "bbox": [
-        889,
-        737,
-        56,
-        42
-      ],
-      "text": "Rj",
-      "original_text": "RJ",
-      "confidence": 99.62
-    },
-    {
-      "bbox": [
-        637,
-        998,
-        152,
-        41
-      ],
-      "text": "Blood Group",
-      "original_text": "Blood Graup",
-      "confidence": 96.63
-    },
-    {
-      "bbox": [
-        375,
-        946,
-        189,
-        50
-      ],
-      "text": "25/07/2008",
-      "original_text": "25/07/2008",
-      "confidence": 96.58
-    },
-    {
-      "bbox": [
-        371,
-        1057,
-        193,
-        53
-      ],
-      "text": "02/02/1979",
-      "original_text": "02/02/1979",
-      "confidence": 95.46
-    },
-    {
-      "bbox": [
-        628,
-        954,
-        188,
-        51
-      ],
-      "text": "01/11/2026",
-      "original_text": "01/11/2026",
-      "confidence": 93.52
-    },
-    {
-      "bbox": [
-        966,
-        730,
-        96,
-        48
-      ],
-      "text": "Ntt",
-      "original_text": "NT+T",
-      "confidence": 93.28
-    },
-    {
-      "bbox": [
-        133,
-        1156,
-        151,
-        51
+        130,
+        1151,
+        157,
+        58
       ],
       "text": "Name",
       "original_text": "AMEDA",
-      "confidence": 91.72
+      "confidence": 97.3
     },
     {
       "bbox": [
-        131,
-        1281,
-        141,
-        54
+        129,
+        1279,
+        146,
+        59
       ],
       "text": "Heera",
       "original_text": "HEERA",
-      "confidence": 89.92
-    },
-    {
-      "bbox": [
-        625,
-        915,
-        189,
-        53
-      ],
-      "text": "2470712028",
-      "original_text": "2470712028",
-      "confidence": 87.06
-    },
-    {
-      "bbox": [
-        322,
-        827,
-        129,
-        58
-      ],
-      "text": "Rjo4",
-      "original_text": "RJO4",
-      "confidence": 54.95
-    },
-    {
-      "bbox": [
-        381,
-        921,
-        206,
-        38
-      ],
-      "text": "Date of Birth Issue",
-      "original_text": "Date of First Issue",
-      "confidence": 54.31
-    },
-    {
-      "bbox": [
-        316,
-        760,
-        228,
-        52
-      ],
-      "text": "Union Of India",
-      "original_text": "Union OF INDIA",
-      "confidence": 51.91
-    },
-    {
-      "bbox": [
-        152,
-        1120,
-        50,
-        30
-      ],
-      "text": "7",
-      "original_text": "7",
-      "confidence": 51.32
+      "confidence": 96.04
     },
     {
       "bbox": [
@@ -195,104 +96,280 @@
         44,
         42
       ],
-      "text": "Df",
-      "original_text": "Df",
-      "confidence": 41.45
+      "text": "of",
+      "original_text": "of",
+      "confidence": 94.33
     },
     {
       "bbox": [
-        276,
-        1238,
-        52,
-        30
+        637,
+        996,
+        154,
+        43
       ],
-      "text": "9n",
-      "original_text": "9n",
-      "confidence": 38.86
+      "text": "Blood Group",
+      "original_text": "Blood Group",
+      "confidence": 90.6
+    },
+    {
+      "bbox": [
+        370,
+        939,
+        197,
+        62
+      ],
+      "text": "25/0712008",
+      "original_text": "25/0712008",
+      "confidence": 85.38
+    },
+    {
+      "bbox": [
+        365,
+        1052,
+        201,
+        62
+      ],
+      "text": "02/02/1979",
+      "original_text": "02/02/1979",
+      "confidence": 83.98
+    },
+    {
+      "bbox": [
+        380,
+        918,
+        210,
+        46
+      ],
+      "text": "Date of Birth Issue",
+      "original_text": "Date of First Issue",
+      "confidence": 80.45
+    },
+    {
+      "bbox": [
+        625,
+        950,
+        193,
+        58
+      ],
+      "text": "01/11/2026",
+      "original_text": "01/11/2026",
+      "confidence": 78.97
+    },
+    {
+      "bbox": [
+        962,
+        726,
+        102,
+        52
+      ],
+      "text": "Ntt",
+      "original_text": "NT+T",
+      "confidence": 76.54
+    },
+    {
+      "bbox": [
+        322,
+        1238,
+        24,
+        32
+      ],
+      "text": "1",
+      "original_text": "1",
+      "confidence": 56.47
+    },
+    {
+      "bbox": [
+        620,
+        910,
+        195,
+        61
+      ],
+      "text": "2410712028",
+      "original_text": "2410712028",
+      "confidence": 49.89
+    },
+    {
+      "bbox": [
+        583,
+        929,
+        50,
+        34
+      ],
+      "text": "6d",
+      "original_text": "6D",
+      "confidence": 48.59
+    },
+    {
+      "bbox": [
+        203,
+        1113,
+        88,
+        42
+      ],
+      "text": "Natnc",
+      "original_text": "Natnc",
+      "confidence": 48.01
+    },
+    {
+      "bbox": [
+        312,
+        754,
+        238,
+        64
+      ],
+      "text": "Union Of India ",
+      "original_text": "UNIoN OF INDIA ",
+      "confidence": 46.73
+    },
+    {
+      "bbox": [
+        320,
+        827,
+        133,
+        60
+      ],
+      "text": "Rjo 4",
+      "original_text": "RJO 4",
+      "confidence": 40.06
     },
     {
       "bbox": [
         378,
         1026,
-        158,
+        160,
+        47
+      ],
+      "text": "December of Birth",
+      "original_text": "Deler of Birth",
+      "confidence": 33.73
+    },
+    {
+      "bbox": [
+        379,
+        1005,
+        64,
+        40
+      ],
+      "text": "T",
+      "original_text": "T",
+      "confidence": 33.55
+    },
+    {
+      "bbox": [
+        328,
+        1218,
+        244,
+        64
+      ],
+      "text": "Daughter  Wlle",
+      "original_text": "SonfDaughte  Wlle",
+      "confidence": 31.56
+    },
+    {
+      "bbox": [
+        149,
+        1119,
+        56,
+        34
+      ],
+      "text": "3",
+      "original_text": "3",
+      "confidence": 25.37
+    },
+    {
+      "bbox": [
+        630,
+        888,
+        168,
+        47
+      ],
+      "text": "validity",
+      "original_text": "#TVslidty",
+      "confidence": 23.2
+    },
+    {
+      "bbox": [
+        243,
+        1235,
+        86,
+        36
+      ],
+      "text": "4om4",
+      "original_text": "40m4",
+      "confidence": 21.73
+    },
+    {
+      "bbox": [
+        243,
+        1237,
+        40,
+        34
+      ],
+      "text": "74",
+      "original_text": "74",
+      "confidence": 17.82
+    },
+    {
+      "bbox": [
+        428,
+        1000,
+        68,
         46
       ],
-      "text": "Date of Birth",
-      "original_text": "Dale of Birth",
-      "confidence": 23.13
-    },
-    {
-      "bbox": [
-        329,
-        1219,
-        241,
-        61
-      ],
-      "text": "Son (Daughter Wife",
-      "original_text": "Son (Daughtet WIfe",
-      "confidence": 20.96
-    },
-    {
-      "bbox": [
-        244,
-        1240,
-        38,
-        28
-      ],
-      "text": "41",
-      "original_text": "41",
-      "confidence": 20.37
+      "text": "Validity",
+      "original_text": "Vald",
+      "confidence": 10.85
     }
   ],
   "grouped_texts": [
     {
       "bbox": [
-        316,
-        730,
-        746,
-        380
+        312,
+        726,
+        752,
+        388
       ],
-      "text": "Union Of India Driving Licence Rj Ntt | Rjo4 20080045848 | 25/07/2008 Date of Birth Issue 2470712028 01/11/2026 | Blood Group | Date of Birth | 02/02/1979",
-      "confidence": 76.95,
-      "components": 13,
+      "text": "Union Of India Driving Licence Rj Ntt | Rjo 4 20080045848 | validity | 25/0712008 Date of Birth Issue 6d 2410712028 01/11/2026 | December of Birth T Validity Blood Group | 02/02/1979",
+      "confidence": 62.08,
+      "components": 18,
       "component_texts": [
         "Union Of India Driving Licence Rj Ntt",
-        "Rjo4 20080045848",
-        "25/07/2008 Date of Birth Issue 2470712028 01/11/2026",
-        "Blood Group",
-        "Date of Birth",
+        "Rjo 4 20080045848",
+        "validity",
+        "25/0712008 Date of Birth Issue 6d 2410712028 01/11/2026",
+        "December of Birth T Validity Blood Group",
         "02/02/1979"
       ],
       "line_count": 6
     },
     {
       "bbox": [
-        133,
-        1120,
-        255,
-        87
+        130,
+        1113,
+        258,
+        96
       ],
-      "text": "7 | Name Ram",
-      "confidence": 73.52,
-      "components": 3,
+      "text": "3 Natnc | Name Ram",
+      "confidence": 67.54,
+      "components": 4,
       "component_texts": [
-        "7",
+        "3 Natnc",
         "Name Ram"
       ],
       "line_count": 2
     },
     {
       "bbox": [
-        131,
-        1219,
-        466,
-        116
+        129,
+        1218,
+        468,
+        120
       ],
-      "text": "41 9n Son (Daughter Wife Df | Heera Ram",
-      "confidence": 62.68,
-      "components": 6,
+      "text": "4om4 74 1 Daughter  Wlle of | Heera Ram",
+      "confidence": 71.2,
+      "components": 7,
       "component_texts": [
-        "41 9n Son (Daughter Wife Df",
+        "4om4 74 1 Daughter  Wlle of",
         "Heera Ram"
       ],
       "line_count": 2
@@ -303,133 +380,123 @@
     "dob": "02-02-1979",
     "driving_license_number": "RJ0420080045848"
   },
-  "total_text_regions": 22,
+  "total_text_regions": 29,
   "total_grouped_fields": 3,
   "preprocessing_method": "sharpened_region_based",
   "psm_mode": "multiple",
-  "upscale_factor": 2.0,
+  "upscale_factor": 3.5,
   "region_based_extraction": true,
-  "regions_detected": 12,
+  "regions_detected": 11,
   "region_results": [
     {
       "region_id": 0,
       "bbox": [
         317,
-        736,
-        617,
-        84
+        731,
+        742,
+        91
       ],
-      "texts_found": 1
+      "texts_found": 3
     },
     {
       "region_id": 1,
       "bbox": [
         375,
-        946,
-        436,
-        55
+        915,
+        437,
+        89
       ],
-      "texts_found": 3
+      "texts_found": 5
     },
     {
       "region_id": 2,
       "bbox": [
-        327,
-        825,
-        421,
-        55
+        325,
+        822,
+        428,
+        61
       ],
       "texts_found": 0
     },
     {
       "region_id": 3,
       "bbox": [
-        386,
-        920,
-        423,
-        43
+        248,
+        1223,
+        347,
+        54
       ],
-      "texts_found": 1
+      "texts_found": 2
     },
     {
       "region_id": 4,
       "bbox": [
-        249,
-        1224,
-        343,
-        51
+        384,
+        1000,
+        403,
+        40
       ],
       "texts_found": 1
     },
     {
       "region_id": 5,
       "bbox": [
-        134,
+        132,
         1154,
-        249,
-        50
+        251,
+        52
       ],
       "texts_found": 0
     },
     {
       "region_id": 6,
       "bbox": [
-        136,
-        1285,
-        229,
-        45
+        133,
+        1283,
+        234,
+        50
       ],
       "texts_found": 0
     },
     {
       "region_id": 7,
       "bbox": [
-        372,
-        1059,
-        187,
-        45
+        370,
+        1057,
+        191,
+        52
       ],
       "texts_found": 0
     },
     {
       "region_id": 8,
       "bbox": [
-        383,
-        1031,
-        148,
-        36
+        382,
+        1028,
+        151,
+        42
       ],
       "texts_found": 0
     },
     {
       "region_id": 9,
       "bbox": [
-        642,
-        1003,
-        142,
-        31
+        635,
+        893,
+        158,
+        37
       ],
       "texts_found": 0
     },
     {
       "region_id": 10,
       "bbox": [
-        971,
-        735,
-        86,
-        38
+        154,
+        1118,
+        132,
+        32
       ],
-      "texts_found": 0
-    },
-    {
-      "region_id": 11,
-      "bbox": [
-        157,
-        1125,
-        42,
-        20
-      ],
-      "texts_found": 0
+      "texts_found": 1
     }
   ],
   "text_regions_image": "output/debug/dl6_text_regions.jpg"

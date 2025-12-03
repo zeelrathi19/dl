@@ -1,12 +1,12 @@
 {
-  "image_path": "dl4.jpg",
+  "image_path": "input/dl4.jpg",
   "extracted_texts": [
     {
       "bbox": [
-        25,
-        299,
-        38,
-        44
+        23,
+        297,
+        42,
+        46
       ],
       "text": "6",
       "original_text": "6",
@@ -14,113 +14,212 @@
     },
     {
       "bbox": [
-        337,
-        1238,
-        183,
-        53
-      ],
-      "text": "20-07-1983",
-      "original_text": "20-07-1983",
-      "confidence": 99.99
-    },
-    {
-      "bbox": [
-        27,
-        171,
-        42,
-        44
-      ],
-      "text": "9",
-      "original_text": "9",
-      "confidence": 99.99
-    },
-    {
-      "bbox": [
-        504,
-        858,
-        400,
-        94
-      ],
-      "text": "Driving Licence",
-      "original_text": "Driving Licence",
-      "confidence": 99.98
-    },
-    {
-      "bbox": [
-        267,
-        928,
-        275,
-        65
-      ],
-      "text": "Gujarat Date",
-      "original_text": "GUJARAT STATE",
-      "confidence": 99.98
-    },
-    {
-      "bbox": [
-        637,
-        1172,
-        180,
-        51
-      ],
-      "text": "Blood Group",
-      "original_text": "Blood Group",
-      "confidence": 99.96
-    },
-    {
-      "bbox": [
-        85,
-        1301,
-        92,
-        42
-      ],
-      "text": "Name",
-      "original_text": "Name",
-      "confidence": 99.93
-    },
-    {
-      "bbox": [
-        415,
-        1138,
-        189,
-        61
+        416,
+        1139,
+        187,
+        59
       ],
       "text": "01-07-2022",
       "original_text": "01-07-2022",
-      "confidence": 99.92
+      "confidence": 100.0
+    },
+    {
+      "bbox": [
+        82,
+        1298,
+        98,
+        48
+      ],
+      "text": "Name",
+      "original_text": "Name",
+      "confidence": 99.98
+    },
+    {
+      "bbox": [
+        636,
+        1173,
+        180,
+        50
+      ],
+      "text": "Blood Group",
+      "original_text": "Blood Group",
+      "confidence": 99.97
+    },
+    {
+      "bbox": [
+        503,
+        853,
+        404,
+        106
+      ],
+      "text": "Driving Licence",
+      "original_text": "Driving Licence",
+      "confidence": 99.96
     },
     {
       "bbox": [
         338,
         1436,
-        48,
-        46
+        50,
+        48
       ],
       "text": "of",
       "original_text": "of",
-      "confidence": 99.66
+      "confidence": 99.81
     },
     {
       "bbox": [
-        920,
-        864,
-        64,
+        24,
+        168,
+        46,
         50
+      ],
+      "text": "9",
+      "original_text": "9",
+      "confidence": 99.72
+    },
+    {
+      "bbox": [
+        264,
+        925,
+        279,
+        70
+      ],
+      "text": "Gujarat Date",
+      "original_text": "GUJARAT STATE",
+      "confidence": 99.01
+    },
+    {
+      "bbox": [
+        918,
+        862,
+        68,
+        54
       ],
       "text": "Gj",
       "original_text": "GJ",
-      "confidence": 97.9
+      "confidence": 98.84
     },
     {
       "bbox": [
-        344,
-        1061,
-        228,
-        49
+        329,
+        1091,
+        189,
+        63
+      ],
+      "text": "25-01-2007",
+      "original_text": "25-01-2007",
+      "confidence": 98.53
+    },
+    {
+      "bbox": [
+        632,
+        1087,
+        185,
+        62
+      ],
+      "text": "24-01-2027",
+      "original_text": "24-01-2027",
+      "confidence": 98.38
+    },
+    {
+      "bbox": [
+        342,
+        1058,
+        234,
+        54
       ],
       "text": "Date of Birth Issue",
       "original_text": "Date of First Issue",
-      "confidence": 97.44
+      "confidence": 93.34
+    },
+    {
+      "bbox": [
+        73,
+        1477,
+        334,
+        82
+      ],
+      "text": "Mohanbhai Jogi",
+      "original_text": "MOHANBHAI JoGI",
+      "confidence": 92.66
+    },
+    {
+      "bbox": [
+        337,
+        1179,
+        184,
+        62
+      ],
+      "text": "Date Birth",
+      "original_text": "Dateof Birth",
+      "confidence": 88.04
+    },
+    {
+      "bbox": [
+        332,
+        1234,
+        189,
+        59
+      ],
+      "text": "20-07-1983",
+      "original_text": "20-07-1983",
+      "confidence": 85.95
+    },
+    {
+      "bbox": [
+        632,
+        1224,
+        118,
+        50
+      ],
+      "text": "O+,Ve",
+      "original_text": "O+,VE",
+      "confidence": 84.1
+    },
+    {
+      "bbox": [
+        634,
+        1131,
+        188,
+        61
+      ],
+      "text": "30-06-2027",
+      "original_text": "30-06-2027",
+      "confidence": 80.96
+    },
+    {
+      "bbox": [
+        271,
+        977,
+        323,
+        84
+      ],
+      "text": "Gji2 20070002231",
+      "original_text": "GJ12 20070002231",
+      "confidence": 80.43
+    },
+    {
+      "bbox": [
+        987,
+        867,
+        106,
+        58
+      ],
+      "text": "Ntt",
+      "original_text": "NT+T",
+      "confidence": 74.18
+    },
+    {
+      "bbox": [
+        2,
+        208,
+        86,
+        52
+      ],
+      "text": "Paup",
+      "original_text": "Paup",
+      "confidence": 71.08
     },
     {
       "bbox": [
@@ -131,406 +230,315 @@
       ],
       "text": "Cdoi:",
       "original_text": "CDOI:",
-      "confidence": 96.48
+      "confidence": 64.87
     },
     {
       "bbox": [
-        79,
-        1347,
-        292,
-        65
-      ],
-      "text": "Name M Jogi",
-      "original_text": "RAMESH M JOGI",
-      "confidence": 96.09
-    },
-    {
-      "bbox": [
-        632,
-        1089,
-        183,
-        58
-      ],
-      "text": "24-01-2027",
-      "original_text": "24-01-2027",
-      "confidence": 94.98
-    },
-    {
-      "bbox": [
-        269,
-        885,
-        253,
-        66
-      ],
-      "text": "Union Of India",
-      "original_text": "UNION OF INDIA",
-      "confidence": 94.07
-    },
-    {
-      "bbox": [
-        6,
-        212,
-        80,
-        46
-      ],
-      "text": "Group",
-      "original_text": "PgUp",
-      "confidence": 91.93
-    },
-    {
-      "bbox": [
-        335,
-        1098,
-        179,
-        52
-      ],
-      "text": "25-01-2007",
-      "original_text": "25-01-2007",
-      "confidence": 90.48
-    },
-    {
-      "bbox": [
-        82,
-        1434,
-        273,
-        62
-      ],
-      "text": "Son Daughter/Wife",
-      "original_text": "Son Daughter/Wife",
-      "confidence": 76.71
-    },
-    {
-      "bbox": [
-        637,
-        1136,
-        181,
-        52
-      ],
-      "text": "30-06-2027",
-      "original_text": "30-06-2027",
-      "confidence": 75.63
-    },
-    {
-      "bbox": [
-        82,
-        1435,
-        305,
-        59
-      ],
-      "text": "Son Daughter/Wife of",
-      "original_text": "Son Daughter/Wife of",
-      "confidence": 72.12
-    },
-    {
-      "bbox": [
-        632,
-        1226,
-        116,
-        48
-      ],
-      "text": "O+,Ve",
-      "original_text": "O+,VE",
-      "confidence": 71.27
-    },
-    {
-      "bbox": [
-        79,
-        1484,
-        322,
-        67
-      ],
-      "text": "Mohanbkai Jogi",
-      "original_text": "MOHANBKAI JOGI",
-      "confidence": 70.78
-    },
-    {
-      "bbox": [
-        336,
-        1141,
-        268,
-        58
-      ],
-      "text": "coi: 01-07-2022",
-      "original_text": "cOI: 01-07-2022",
-      "confidence": 65.73
-    },
-    {
-      "bbox": [
-        990,
-        870,
-        102,
-        52
-      ],
-      "text": "Ntt",
-      "original_text": "NT+T",
-      "confidence": 63.58
-    },
-    {
-      "bbox": [
-        275,
-        979,
-        316,
-        75
-      ],
-      "text": "6ji2 20070002231",
-      "original_text": "6J12 20070002231",
-      "confidence": 61.09
-    },
-    {
-      "bbox": [
-        342,
-        1186,
-        178,
-        51
-      ],
-      "text": "Date 6f Birth",
-      "original_text": "Date 6f Birth",
-      "confidence": 60.0
-    },
-    {
-      "bbox": [
-        631,
-        1050,
-        109,
-        48
+        627,
+        1046,
+        115,
+        55
       ],
       "text": "Validity",
-      "original_text": "Validity",
-      "confidence": 53.89
+      "original_text": "Validity\"",
+      "confidence": 57.3
+    },
+    {
+      "bbox": [
+        77,
+        1429,
+        279,
+        70
+      ],
+      "text": "Son Daughter _",
+      "original_text": "Son DaughterMWife _",
+      "confidence": 51.57
+    },
+    {
+      "bbox": [
+        231,
+        1345,
+        142,
+        64
+      ],
+      "text": "Mjogi",
+      "original_text": "MJoGI",
+      "confidence": 45.33
+    },
+    {
+      "bbox": [
+        73,
+        1338,
+        302,
+        84
+      ],
+      "text": "Rameshmjogi",
+      "original_text": "RAMESHMJoGI",
+      "confidence": 41.66
+    },
+    {
+      "bbox": [
+        274,
+        986,
+        116,
+        72
+      ],
+      "text": "Gji2 =",
+      "original_text": "GJ12 =",
+      "confidence": 38.37
+    },
+    {
+      "bbox": [
+        268,
+        882,
+        259,
+        74
+      ],
+      "text": "Union Of India",
+      "original_text": "UNION OF IndiA_",
+      "confidence": 36.31
+    },
+    {
+      "bbox": [
+        359,
+        973,
+        235,
+        85
+      ],
+      "text": "20070002231 ",
+      "original_text": "'20070002231 ",
+      "confidence": 35.02
+    },
+    {
+      "bbox": [
+        76,
+        1345,
+        175,
+        73
+      ],
+      "text": "Rameshi",
+      "original_text": "RAMESHI",
+      "confidence": 26.26
+    },
+    {
+      "bbox": [
+        597,
+        1147,
+        42,
+        42
+      ],
+      "text": "O",
+      "original_text": "O",
+      "confidence": 12.81
     }
   ],
   "grouped_texts": [
     {
       "bbox": [
-        6,
-        171,
-        80,
-        87
+        23,
+        168,
+        47,
+        175
       ],
-      "text": "9 | Group",
-      "confidence": 95.96,
-      "components": 2,
+      "text": "9 | Paup | 6",
+      "confidence": 90.27,
+      "components": 3,
       "component_texts": [
         "9",
-        "Group"
-      ],
-      "line_count": 2
-    },
-    {
-      "bbox": [
-        25,
-        299,
-        38,
-        44
-      ],
-      "text": "6",
-      "confidence": 100.0,
-      "components": 1,
-      "component_texts": [
+        "Paup",
         "6"
-      ]
+      ],
+      "line_count": 3
     },
     {
       "bbox": [
-        269,
-        858,
-        823,
-        433
+        264,
+        853,
+        829,
+        440
       ],
-      "text": "Union Of India Driving Licence Gj Ntt | Gujarat Date | 6ji2 20070002231 | Date of Birth Issue Validity | 25-01-2007 24-01-2027 | coi: 01-07-2022 Cdoi: 01-07-2022 30-06-2027 Blood Group | Date 6f Birth | 20-07-1983 O+,Ve",
-      "confidence": 81.44,
-      "components": 18,
+      "text": "Gujarat Date Union Of India Driving Licence Gj Ntt | Gji2 20070002231 Gji2 = 20070002231 | Date of Birth Issue Validity | 25-01-2007 24-01-2027 | Date Birth Cdoi: 01-07-2022 O 30-06-2027 Blood Group | 20-07-1983 O+,Ve",
+      "confidence": 77.69,
+      "components": 20,
       "component_texts": [
-        "Union Of India Driving Licence Gj Ntt",
-        "Gujarat Date",
-        "6ji2 20070002231",
+        "Gujarat Date Union Of India Driving Licence Gj Ntt",
+        "Gji2 20070002231 Gji2 = 20070002231",
         "Date of Birth Issue Validity",
         "25-01-2007 24-01-2027",
-        "coi: 01-07-2022 Cdoi: 01-07-2022 30-06-2027 Blood Group",
-        "Date 6f Birth",
+        "Date Birth Cdoi: 01-07-2022 O 30-06-2027 Blood Group",
         "20-07-1983 O+,Ve"
       ],
-      "line_count": 8
+      "line_count": 6
     },
     {
       "bbox": [
-        79,
-        1301,
-        322,
-        250
+        73,
+        1298,
+        334,
+        261
       ],
-      "text": "Name | Name M Jogi | Son Daughter/Wife Son Daughter/Wife of of | Mohanbkai Jogi",
-      "confidence": 87.41,
-      "components": 6,
+      "text": "Name | Rameshmjogi Rameshi Mjogi | Son Daughter _ of | Mohanbhai Jogi",
+      "confidence": 76.52,
+      "components": 7,
       "component_texts": [
         "Name",
-        "Name M Jogi",
-        "Son Daughter/Wife Son Daughter/Wife of of",
-        "Mohanbkai Jogi"
+        "Rameshmjogi Rameshi Mjogi",
+        "Son Daughter _ of",
+        "Mohanbhai Jogi"
       ],
       "line_count": 4
     }
   ],
   "structured_fields": {
-    "name": "Ramesh M Jogi",
+    "name": "Rameshmjogi Rameshi",
     "dob": "20-07-1983",
     "driving_license_number": "GJ1220070002231"
   },
-  "total_text_regions": 27,
-  "total_grouped_fields": 4,
+  "total_text_regions": 30,
+  "total_grouped_fields": 3,
   "preprocessing_method": "sharpened_region_based",
   "psm_mode": "multiple",
-  "upscale_factor": 2.0,
+  "upscale_factor": 3.5,
   "region_based_extraction": true,
-  "regions_detected": 15,
+  "regions_detected": 14,
   "region_results": [
     {
       "region_id": 0,
       "bbox": [
         274,
-        863,
-        813,
-        84
+        858,
+        816,
+        96
       ],
       "texts_found": 2
     },
     {
       "region_id": 1,
       "bbox": [
-        343,
-        1139,
-        470,
-        79
+        341,
+        1136,
+        475,
+        85
       ],
-      "texts_found": 1
+      "texts_found": 3
     },
     {
       "region_id": 2,
       "bbox": [
-        339,
-        1094,
-        471,
-        52
+        334,
+        1092,
+        478,
+        57
       ],
-      "texts_found": 2
+      "texts_found": 3
     },
     {
       "region_id": 3,
       "bbox": [
-        340,
+        336,
         1227,
-        403,
-        59
+        409,
+        64
       ],
       "texts_found": 0
     },
     {
       "region_id": 4,
       "bbox": [
-        279,
-        983,
-        309,
-        69
+        78,
+        1482,
+        324,
+        72
       ],
       "texts_found": 0
     },
     {
       "region_id": 5,
       "bbox": [
-        81,
-        1486,
-        318,
-        63
+        279,
+        978,
+        310,
+        75
       ],
       "texts_found": 0
     },
     {
       "region_id": 6,
       "bbox": [
-        349,
-        1055,
-        386,
-        50
+        347,
+        1048,
+        388,
+        59
       ],
       "texts_found": 1
     },
     {
       "region_id": 7,
       "bbox": [
-        81,
-        1348,
-        288,
-        65
-      ],
-      "texts_found": 0
-    },
-    {
-      "region_id": 8,
-      "bbox": [
-        87,
-        1439,
-        294,
-        52
-      ],
-      "texts_found": 0
-    },
-    {
-      "region_id": 9,
-      "bbox": [
-        272,
-        933,
-        263,
-        56
+        78,
+        1343,
+        292,
+        74
       ],
       "texts_found": 1
     },
     {
+      "region_id": 8,
+      "bbox": [
+        82,
+        1434,
+        301,
+        60
+      ],
+      "texts_found": 1
+    },
+    {
+      "region_id": 9,
+      "bbox": [
+        269,
+        931,
+        269,
+        60
+      ],
+      "texts_found": 3
+    },
+    {
       "region_id": 10,
       "bbox": [
-        346,
-        1187,
-        170,
-        48
+        87,
+        1303,
+        88,
+        38
       ],
       "texts_found": 0
     },
     {
       "region_id": 11,
       "bbox": [
-        90,
-        1306,
-        82,
-        32
+        7,
+        213,
+        76,
+        42
       ],
       "texts_found": 0
     },
     {
       "region_id": 12,
       "bbox": [
-        9,
-        217,
-        72,
-        36
+        27,
+        173,
+        40,
+        42
       ],
       "texts_found": 0
     },
     {
       "region_id": 13,
       "bbox": [
-        32,
-        178,
-        32,
-        34
-      ],
-      "texts_found": 0
-    },
-    {
-      "region_id": 14,
-      "bbox": [
-        30,
-        304,
         28,
-        34
+        302,
+        32,
+        36
       ],
       "texts_found": 0
     }

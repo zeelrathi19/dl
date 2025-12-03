@@ -1,0 +1,70 @@
+version: '3.8'
+
+services:
+  dl-ocr-web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: dl-ocr-streamlit
+    ports:
+      - "${STREAMLIT_SERVER_PORT:-8501}:8501"
+    volumes:
+      # Mount input directory for processing images
+      - ./input:/app/input:ro
+      # Mount output directory to persist results
+      - ./output:/app/output
+      # Mount logs directory
+      - ./logs:/app/logs
+    environment:
+      - ENVIRONMENT=${ENVIRONMENT:-production}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - USE_EASYOCR=${USE_EASYOCR:-true}
+      - EASYOCR_GPU=${EASYOCR_GPU:-false}
+      - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-10}
+      - OCR_TIMEOUT_SECONDS=${OCR_TIMEOUT_SECONDS:-60}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8501/_stcore/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    networks:
+      - dl-ocr-network
+
+  # Optional: Add PostgreSQL for future database integration
+  # postgres:
+  #   image: postgres:15-alpine
+  #   container_name: dl-ocr-db
+  #   environment:
+  #     - POSTGRES_USER=${DB_USER:-dluser}
+  #     - POSTGRES_PASSWORD=${DB_PASSWORD:-changeme}
+  #     - POSTGRES_DB=${DB_NAME:-dl_ocr}
+  #   volumes:
+  #     - postgres_data:/var/lib/postgresql/data
+  #   ports:
+  #     - "5432:5432"
+  #   networks:
+  #     - dl-ocr-network
+  #   restart: unless-stopped
+
+  # Optional: Add Redis for caching and queuing
+  # redis:
+  #   image: redis:7-alpine
+  #   container_name: dl-ocr-redis
+  #   ports:
+  #     - "6379:6379"
+  #   networks:
+  #     - dl-ocr-network
+  #   restart: unless-stopped
+  #   command: redis-server --appendonly yes
+  #   volumes:
+  #     - redis_data:/data
+
+networks:
+  dl-ocr-network:
+    driver: bridge
+
+# volumes:
+#   postgres_data:
+#   redis_data:

@@ -37,18 +37,18 @@ def process_single_image(image_path: str, enable_visualization: bool = True):
         
         result = extractor.extract(image_path)
         
-        print(f"✓ Successfully extracted {result['total_text_regions']} text regions")
-        print(f"✓ Best preprocessing method: {result.get('preprocessing_method', 'default')}")
-        print(f"✓ Best PSM mode: {result.get('psm_mode', 6)}")
-        print(f"✓ JSON output saved to: {result['json_output_path']}")
+        print(f"âœ“ Successfully extracted {result['total_text_regions']} text regions")
+        print(f"âœ“ Best preprocessing method: {result.get('preprocessing_method', 'default')}")
+        print(f"âœ“ Best PSM mode: {result.get('psm_mode', 6)}")
+        print(f"âœ“ JSON output saved to: {result['json_output_path']}")
         
         if enable_visualization:
-            print(f"✓ Annotated image saved to: {result['annotated_image_path']}")
+            print(f"âœ“ Annotated image saved to: {result['annotated_image_path']}")
         
         if extractor.save_preprocessing_steps:
-            print(f"✓ Preprocessing steps saved to: {extractor.debug_dir}/")
+            print(f"âœ“ Preprocessing steps saved to: {extractor.debug_dir}/")
             if 'best_preprocessed_image' in result:
-                print(f"✓ Best preprocessed image: {result['best_preprocessed_image']}")
+                print(f"âœ“ Best preprocessed image: {result['best_preprocessed_image']}")
         
         print("\nSample extracted texts:")
         for i, item in enumerate(result['extracted_texts'][:5], 1):
@@ -109,11 +109,11 @@ def process_batch(directory: str, enable_visualization: bool = True):
         try:
             result = extractor.extract(str(image_path))
             results.append(result)
-            print(f"✓ Extracted {result['total_text_regions']} text regions")
+            print(f"âœ“ Extracted {result['total_text_regions']} text regions")
             print(f"  Best method: {result.get('preprocessing_method', 'default')} (PSM {result.get('psm_mode', 6)})")
             
         except Exception as e:
-            print(f"✗ Error processing {image_path.name}: {e}")
+            print(f"âœ— Error processing {image_path.name}: {e}")
             continue
     
     # Summary
@@ -182,4 +182,3 @@ Examples:
 
 if __name__ == "__main__":
     main()
-
