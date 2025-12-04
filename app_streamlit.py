@@ -15,8 +15,9 @@ from typing import Optional
 from queue import Queue
 import threading
 
-# Import DrivingLicenseExtractor from extractor.py file
-from extractor import DrivingLicenseExtractor
+# Import DrivingLicenseExtractor from modular structure
+from src.core.extractor import DrivingLicenseExtractor
+
 
 # Setup logging - Separate log files for Streamlit and Extractor
 Path('logs').mkdir(exist_ok=True)

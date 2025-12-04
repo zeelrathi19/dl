@@ -3,6 +3,7 @@ numpy<2.0
 opencv-python==4.10.0.84
 Pillow>=10.3.0
 easyocr>=1.7.0
+torch>=2.0.0  # For GPU detection and EasyOCR GPU support
 
 # Optional: Tesseract (not required for production)
 # pytesseract==0.3.10
@@ -14,6 +15,10 @@ python-dotenv>=1.0.0
 
 # ---- Web Application ----
 streamlit>=1.28.0
+fastapi>=0.109.0
+uvicorn>=0.27.0
+python-multipart>=0.0.6
+requests>=2.31.0
 
 # ---- Development Dependencies ----
 pytest>=7.4.0

@@ -5,7 +5,7 @@ Simple script to extract name, DOB, and driving license number using EasyOCR onl
 
 import json
 from pathlib import Path
-from extractor import DrivingLicenseExtractor
+from src.core.extractor import DrivingLicenseExtractor
 
 
 def extract_dl_info(image_path: str):

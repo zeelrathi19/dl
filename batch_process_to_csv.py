@@ -7,7 +7,7 @@ Appends to existing CSV and skips already processed images.
 import csv
 import time
 from pathlib import Path
-from extractor import DrivingLicenseExtractor
+from src.core.extractor import DrivingLicenseExtractor
 
 
 def batch_process_to_csv(input_folder: str = "input", csv_file: str = "results.csv"):

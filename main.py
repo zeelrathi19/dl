@@ -10,7 +10,7 @@ Usage:
 import argparse
 import sys
 from pathlib import Path
-from extractor import DrivingLicenseExtractor
+from src.core.extractor import DrivingLicenseExtractor
 
 
 def process_single_image(image_path: str, enable_visualization: bool = True):
