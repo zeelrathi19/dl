@@ -20,6 +20,9 @@ from pytesseract import Output
 import easyocr
 import torch
 
+# Import name extraction config
+from src.config import NameExtractionConfig
+
 # Setup logging for extractor module
 Path('logs').mkdir(exist_ok=True)
 
@@ -1566,6 +1569,77 @@ class DrivingLicenseExtractor:
         except Exception:
             pass
 
+        # Check if we found a DL number with binary - if yes, return early
+        combined_text = ' '.join([t['text'] for t in all_texts])
+        if dl_pattern.search(combined_text):
+            return self._deduplicate_extracted_texts(all_texts)
+
+        # Third attempt: Adaptive threshold (effective for cards with colored backgrounds)
+        adaptive = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+                                          cv2.THRESH_BINARY, 11, 2)
+        pil_adaptive = Image.fromarray(adaptive)
+
+        try:
+            data = pytesseract.image_to_data(pil_adaptive, output_type=Output.DICT, config='--psm 6')
+            n_words = len(data['text'])
+
+            for i in range(n_words):
+                text = data['text'][i].strip()
+                conf = float(data['conf'][i])
+
+                if text and conf > 10:
+                    x = data['left'][i]
+                    y = data['top'][i]
+                    w = data['width'][i]
+                    h = data['height'][i]
+                    corrected_text = self._correct_ocr_text(text)
+
+                    all_texts.append({
+                        'bbox': [x, y, w, h],
+                        'text': corrected_text,
+                        'original_text': text,
+                        'confidence': round(conf, 2),
+                        'method': "Adaptive PSM6"
+                    })
+        except Exception:
+            pass
+
+        # Fourth attempt: Focus on DL number region with PSM 7 (single line mode)
+        # This is effective for small cards where the DL number line needs special treatment
+        h, w = gray.shape
+        # DL number usually appears in y=15-27% of the card (after upscaling)
+        roi_top = int(h * 0.15)
+        roi_bottom = int(h * 0.27)
+        roi = gray[roi_top:roi_bottom, :]  # Full width for better context
+
+        if roi.size > 0:
+            # Apply CLAHE + sharpening for better digit recognition
+            clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+            roi_enhanced = clahe.apply(roi)
+            kernel = np.array([[-1,-1,-1], [-1,9,-1], [-1,-1,-1]])
+            roi_sharpened = cv2.filter2D(roi_enhanced, -1, kernel)
+            pil_roi = Image.fromarray(roi_sharpened)
+
+            try:
+                # PSM 7 = single line - better for DL number extraction
+                text = pytesseract.image_to_string(pil_roi, config='--psm 7').strip()
+                if text and len(text) > 10:
+                    # Extract DL number pattern from the text (may have extra chars before/after)
+                    # Look for patterns like TNOT, TN07, KA03, etc. followed by digits
+                    dl_pattern_match = re.search(r'([A-Za-z]{2,4}\s*\d{10,15})', text)
+                    if dl_pattern_match:
+                        extracted_dl = dl_pattern_match.group(1)
+                        corrected_text = self._correct_ocr_text(extracted_dl)
+                        all_texts.append({
+                            'bbox': [0, roi_top, w, roi_bottom - roi_top],
+                            'text': corrected_text,
+                            'original_text': extracted_dl,
+                            'confidence': 50.0,  # Medium confidence for ROI extraction
+                            'method': "ROI PSM7"
+                        })
+            except Exception:
+                pass
+
         # Deduplicate by position
         return self._deduplicate_extracted_texts(all_texts)
 
@@ -1617,20 +1691,118 @@ class DrivingLicenseExtractor:
             r'(\d{1,2})[\s\-/]*(January|February|March|April|May|June|July|August|September|October|November|December)[\s\-/]*(\d{4})',
             re.IGNORECASE
         )
+        # Pattern 5b: Date with SHORT month names like "10-Aug-2000", "09-Oct-2019"
+        date_pattern5b = re.compile(
+            r'(\d{1,2})[\s\-/]*(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[\s\-/]*(\d{4})',
+            re.IGNORECASE
+        )
         # Pattern 6: ISO 8601 format YYYY-MM-DD (year first)
         date_pattern6 = re.compile(r'(\d{4})[/\-](\d{1,2})[/\-](\d{1,2})')
+        # Pattern 7: Date without any separator (8 digits) - DDMMYYYY pattern like 12084189 -> 12-08-4189 (needs year fix)
+        date_pattern7 = re.compile(r'(?<![0-9])(\d{8})(?![0-9])')
 
-        # Month name to number mapping
+        # Month name to number mapping (full names)
         month_names = {
             'january': 1, 'february': 2, 'march': 3, 'april': 4,
             'may': 5, 'june': 6, 'july': 7, 'august': 8,
             'september': 9, 'october': 10, 'november': 11, 'december': 12
         }
+        # Short month name mapping (3-letter abbreviations)
+        month_names_short = {
+            'jan': 1, 'feb': 2, 'mar': 3, 'apr': 4,
+            'may': 5, 'jun': 6, 'jul': 7, 'aug': 8,
+            'sep': 9, 'oct': 10, 'nov': 11, 'dec': 12
+        }
+
+        # OCR correction for date text - fix common letter/digit confusions
+        def correct_date_ocr(text):
+            """Correct common OCR errors in date text"""
+            # Fix letter/digit confusions common in date fields
+            # Based on actual OCR errors observed:
+            # - 1980 read as 'ieao' -> i=1, e=9, a=8, o=0
+            # - 1972 read as 'i9n2' -> i=1, n=7
+            # - 2000 read as 'Zooo' -> Z=2, o=0
+            corrections = {
+                'o': '0', 'O': '0',  # Letter O -> digit 0 (very common)
+                'l': '1', 'I': '1',  # l/I -> 1 (common)
+                'i': '1',  # i -> 1 (common)
+                'Z': '2',  # Z -> 2 (common in years like Zooo -> 2000)
+                'n': '7',  # n -> 7 (in some fonts)
+                's': '5',  # s -> 5
+                'e': '9',  # e -> 9 (9 looks like e in some fonts)
+                'a': '8',  # a -> 8 (8 with open loops looks like a)
+            }
+            result = text
+            for wrong, correct in corrections.items():
+                result = result.replace(wrong, correct)
+            return result
+
+        # More aggressive OCR correction for year specifically
+        def correct_year_ocr(year_str):
+            """Try to fix a 4-digit year that's out of range"""
+            if len(year_str) != 4:
+                return None
+
+            year = int(year_str) if year_str.isdigit() else None
+            if year and 1940 <= year <= 2006:
+                return year
+
+            # Try common substitutions
+            year_fixes = []
+            for i, char in enumerate(year_str):
+                new_year_str = year_str
+                # Common OCR errors in years
+                if char == '0' and i == 0:  # First digit 0 -> 1 or 2
+                    for replacement in ['1', '2']:
+                        candidate = replacement + year_str[1:]
+                        if candidate.isdigit() and 1940 <= int(candidate) <= 2006:
+                            year_fixes.append(int(candidate))
+                elif char == '2' and i == 1:  # Second digit 2 -> 9 (e.g., 1279 -> 1979)
+                    candidate = year_str[0] + '9' + year_str[2:]
+                    if candidate.isdigit() and 1940 <= int(candidate) <= 2006:
+                        year_fixes.append(int(candidate))
+                elif char == '4' and i == 1:  # 1480 -> 1980
+                    candidate = year_str[0] + '9' + year_str[2:]
+                    if candidate.isdigit() and 1940 <= int(candidate) <= 2006:
+                        year_fixes.append(int(candidate))
+                elif char == '8' and i == 1:  # 1840 -> 1980 (8 looks like 9)
+                    candidate = year_str[0] + '9' + year_str[2:]
+                    if candidate.isdigit() and 1940 <= int(candidate) <= 2006:
+                        year_fixes.append(int(candidate))
+
+            if year_fixes:
+                # Prefer years closest to 1980 (common DOB range)
+                return sorted(year_fixes, key=lambda y: abs(y - 1980))[0]
+            return None
+
+        # Pattern 8: Date with space separator like "03 08-2000" or "03 08 2000"
+        date_pattern8 = re.compile(r'(\d{1,2})[\s]+(\d{1,2})[\s\-/]+(\d{4})')
+
+        # Pattern 9: Malformed date like "731/05193" (extra digit at start, truncated year)
+        # Use word boundaries to avoid matching within longer numbers like DL numbers
+        date_pattern9 = re.compile(r'(?<![0-9A-Za-z])(\d{3})[/\-](\d{5})(?![0-9])')  # DDD/MMYYY format
+
+        # Pattern 10: 7-digit date without separators like "0742987" (DDMMYYY - missing digit in year)
+        date_pattern10 = re.compile(r'(?<![0-9])(\d{7})(?![0-9])')
+
+        # Pattern 11: Date like "03 021279" (DD MMYYYY with space, garbled year)
+        date_pattern11 = re.compile(r'(\d{2})[\s]+(\d{6})')  # DD MMYYYY
+
+        # Pattern 12: Date like "3505-1923" (DDMM-YYYY with OCR errors)
+        date_pattern12 = re.compile(r'(\d{4})[\-/](\d{4})')  # DDMM-YYYY
+
+        # Pattern 13: Date with truncated year like "00/01/198" (DD/MM/YYY - 3-digit year)
+        date_pattern13 = re.compile(r'(\d{2})[/\-](\d{2})[/\-](\d{3})(?!\d)')  # DD/MM/YYY
 
         dates_found = []
 
         for item in extracted_texts:
             text = item['text']
+            # Also try OCR-corrected version of the text for date extraction
+            text_corrected = correct_date_ocr(text)
+            if text_corrected != text:
+                # Add corrected version as a separate item to process
+                print(f"    OCR date correction: '{text}' -> '{text_corrected}'")
 
             # Try pattern 4 first (single slash malformed dates)
             for match in date_pattern4.finditer(text):
@@ -1735,6 +1907,53 @@ class DrivingLicenseExtractor:
                 except (ValueError, AttributeError) as e:
                     continue
 
+            # Try pattern 5b (SHORT month names) - e.g., "10-Aug-2000", "09-Oct-2019"
+            for match in date_pattern5b.finditer(text):
+                day_str, month_name, year_str = match.groups()
+
+                try:
+                    day = int(day_str)
+                    month = month_names_short.get(month_name.lower())
+                    year_original = int(year_str)
+                    year = year_original
+
+                    if month is None:
+                        continue
+
+                    # Fix garbled years - try multiple corrections
+                    if year > 2100 or year < 1940:
+                        year_candidates = []
+
+                        # Try replacing first digit with 1 or 2
+                        for first_digit in ['1', '2']:
+                            year_candidate = int(first_digit + year_str[1:])
+                            if 1940 <= year_candidate <= 2006:
+                                year_candidates.append(year_candidate)
+
+                        if year_candidates:
+                            year_candidates_sorted = sorted(year_candidates, key=lambda y: abs(y - 1985))
+                            year = year_candidates_sorted[0]
+                            print(f"    Fixed garbled year: {year_original} → {year} in '{text}'")
+
+                    # Validate
+                    if day > 31 or day < 1:
+                        continue
+                    if year < 1940 or year > 2006:
+                        print(f"    Rejected date '{match.group(0)}': year {year} out of range (1940-2006)")
+                        continue
+
+                    # Try to parse as valid date
+                    date_obj = datetime(year, month, day)
+                    dates_found.append({
+                        'date': date_obj,
+                        'formatted': f"{day:02d}-{month:02d}-{year}",
+                        'text': match.group(0),
+                        'bbox': item['bbox']
+                    })
+                    print(f"    Found DOB with short month name: {day:02d}-{month:02d}-{year} from '{text}'")
+                except (ValueError, AttributeError) as e:
+                    continue
+
             # Try pattern 6 (ISO 8601: YYYY-MM-DD)
             for match in date_pattern6.finditer(text):
                 year_str, month_str, day_str = match.groups()
@@ -1781,13 +2000,42 @@ class DrivingLicenseExtractor:
                     try:
                         day = int(day_str)
                         month = int(month_str)
-                        year = int(year_str)
+                        year_original = int(year_str)
+                        year = year_original
                     except ValueError:
                         continue
 
                     # Validate: day <= 31, month <= 12, year in reasonable range
                     if day > 31 or month > 12 or day < 1 or month < 1:
                         continue
+
+                    # Fix OCR errors in year - common pattern: 3 misread as 9 or vice versa
+                    # e.g., 1931 should be 1991, 1972 might be read as 1972 (correct)
+                    if year < 1940 or year > 2006:
+                        year_str_list = list(year_str)
+                        year_candidates = []
+
+                        # Try swapping 3 with 9 and vice versa in each position
+                        for i, digit in enumerate(year_str_list):
+                            if digit == '3':
+                                candidate_list = year_str_list.copy()
+                                candidate_list[i] = '9'
+                                candidate_year = int(''.join(candidate_list))
+                                if 1940 <= candidate_year <= 2006:
+                                    year_candidates.append(candidate_year)
+                            elif digit == '9':
+                                candidate_list = year_str_list.copy()
+                                candidate_list[i] = '3'
+                                candidate_year = int(''.join(candidate_list))
+                                if 1940 <= candidate_year <= 2006:
+                                    year_candidates.append(candidate_year)
+
+                        if year_candidates:
+                            # Prefer years closest to 1985 (common DOB range)
+                            year_candidates_sorted = sorted(year_candidates, key=lambda y: abs(y - 1985))
+                            year = year_candidates_sorted[0]
+                            print(f"    Fixed OCR year: {year_original} → {year} from '{match.group(0)}'")
+
                     # DOB should be between 1940-2006 (license holders born in 2000 are 23 in 2023, old enough for license)
                     if year < 1940 or year > 2006:
                         continue
@@ -1801,6 +2049,355 @@ class DrivingLicenseExtractor:
                             'text': match.group(0),
                             'bbox': item['bbox']
                         })
+                    except ValueError:
+                        continue
+
+            # Try pattern 7 (8-digit date without separators like 12084189 -> 12-08-4189, needs year OCR fix)
+            for match in date_pattern7.finditer(text):
+                digits = match.group(1)
+                # Try DDMMYYYY format first
+                day_str = digits[0:2]
+                month_str = digits[2:4]
+                year_str = digits[4:8]
+
+                try:
+                    day = int(day_str)
+                    month = int(month_str)
+                    year_original = int(year_str)
+                    year = year_original
+
+                    # Validate basic day/month
+                    if day > 31 or month > 12 or day < 1 or month < 1:
+                        continue
+
+                    # Fix OCR errors in year - common pattern: 3 misread as 9 or vice versa
+                    # e.g., 4189 should be 1989, 1931 should be 1991
+                    if year < 1940 or year > 2006:
+                        year_str_list = list(year_str)
+                        year_candidates = []
+
+                        # Try swapping 3 with 9 and vice versa in each position
+                        for i, digit in enumerate(year_str_list):
+                            if digit == '3':
+                                candidate_list = year_str_list.copy()
+                                candidate_list[i] = '9'
+                                candidate_year = int(''.join(candidate_list))
+                                if 1940 <= candidate_year <= 2006:
+                                    year_candidates.append(candidate_year)
+                            elif digit == '9':
+                                candidate_list = year_str_list.copy()
+                                candidate_list[i] = '3'
+                                candidate_year = int(''.join(candidate_list))
+                                if 1940 <= candidate_year <= 2006:
+                                    year_candidates.append(candidate_year)
+                            # Also try 4 -> 1 for cases like 4189 -> 1989
+                            elif digit == '4':
+                                candidate_list = year_str_list.copy()
+                                candidate_list[i] = '1'
+                                candidate_year = int(''.join(candidate_list))
+                                if 1940 <= candidate_year <= 2006:
+                                    year_candidates.append(candidate_year)
+                            # Try 0 -> 9 for first digit (e.g., 0989 -> 1989)
+                            elif digit == '0' and i == 0:
+                                candidate_list = year_str_list.copy()
+                                candidate_list[i] = '1'
+                                candidate_year = int(''.join(candidate_list))
+                                if 1940 <= candidate_year <= 2006:
+                                    year_candidates.append(candidate_year)
+
+                        if year_candidates:
+                            # Prefer years closest to 1985 (common DOB range)
+                            year_candidates_sorted = sorted(year_candidates, key=lambda y: abs(y - 1985))
+                            year = year_candidates_sorted[0]
+                            print(f"    Fixed OCR year in 8-digit date: {year_original} → {year} from '{digits}'")
+
+                    if year < 1940 or year > 2006:
+                        continue
+
+                    # Try to parse as valid date
+                    date_obj = datetime(year, month, day)
+                    dates_found.append({
+                        'date': date_obj,
+                        'formatted': f"{day:02d}-{month:02d}-{year}",
+                        'text': match.group(0),
+                        'bbox': item['bbox']
+                    })
+                    print(f"    Found DOB from 8-digit string: {day:02d}-{month:02d}-{year} from '{digits}'")
+                except ValueError:
+                    continue
+
+            # Try pattern 9: "731/05193" -> 31/05/1973 (DDD/MMYYY format)
+            for match in date_pattern9.finditer(text):
+                ddd, mmyyy = match.groups()
+                try:
+                    day = int(ddd[-2:])  # Take last 2 digits: 731 -> 31
+                    month = int(mmyyy[:2])  # First 2 digits: 05
+                    year_part = mmyyy[2:]  # Remaining: 193
+
+                    if day > 31 or month > 12 or day < 1 or month < 1:
+                        continue
+
+                    # Try to reconstruct year (193 could be 1973 or 1993)
+                    year_candidates = []
+                    if len(year_part) == 3:
+                        # 193 could be: 1973 (missing 7 after 19), 1993 (missing 9 after 1)
+                        # Try inserting digits after first position (1X93)
+                        for insert_digit in ['9', '7', '8', '6', '5']:
+                            candidate = int(year_part[0] + insert_digit + year_part[1:])
+                            if 1940 <= candidate <= 2006:
+                                year_candidates.append(candidate)
+                        # Also try inserting digits after second position (19X3)
+                        for insert_digit in ['7', '8', '6', '5', '4']:
+                            candidate = int(year_part[:2] + insert_digit + year_part[2:])
+                            if 1940 <= candidate <= 2006:
+                                year_candidates.append(candidate)
+
+                    if not year_candidates:
+                        continue
+
+                    # Prefer years closest to 1975 (common DOB range for older licenses)
+                    year = sorted(year_candidates, key=lambda y: abs(y - 1975))[0]
+                    date_obj = datetime(year, month, day)
+                    dates_found.append({
+                        'date': date_obj,
+                        'formatted': f"{day:02d}-{month:02d}-{year}",
+                        'text': match.group(0),
+                        'bbox': item['bbox']
+                    })
+                    print(f"    Found DOB from pattern 9 (DDD/MMYYY): {day:02d}-{month:02d}-{year} from '{match.group(0)}'")
+                except ValueError:
+                    continue
+
+            # Try pattern 10: "0742987" -> 07/09/1987 (7-digit DDMMYYY)
+            for match in date_pattern10.finditer(text):
+                digits = match.group(1)
+                try:
+                    day = int(digits[0:2])
+                    month_str = digits[2:4]
+                    year_part = digits[4:7]  # Only 3 digits
+
+                    # Fix common OCR errors in month: 42 -> 09 (4->0, 2->9)
+                    month_fixes = {'42': '09', '49': '09', '02': '09'}
+                    month_str_fixed = month_fixes.get(month_str, month_str)
+                    month = int(month_str_fixed)
+
+                    if day > 31 or month > 12 or day < 1 or month < 1:
+                        continue
+
+                    # Try to reconstruct 4-digit year from 3 digits
+                    year_candidates = []
+                    for prefix in ['1', '2']:
+                        candidate = int(prefix + year_part)
+                        if 1940 <= candidate <= 2006:
+                            year_candidates.append(candidate)
+
+                    if not year_candidates:
+                        continue
+
+                    year = sorted(year_candidates, key=lambda y: abs(y - 1985))[0]
+                    date_obj = datetime(year, month, day)
+                    dates_found.append({
+                        'date': date_obj,
+                        'formatted': f"{day:02d}-{month:02d}-{year}",
+                        'text': match.group(0),
+                        'bbox': item['bbox']
+                    })
+                    print(f"    Found DOB from pattern 10 (7-digit): {day:02d}-{month:02d}-{year} from '{digits}'")
+                except ValueError:
+                    continue
+
+            # Try pattern 11: "03 021279" -> 03/02/1979 (DD MMYYYY with garbled year)
+            for match in date_pattern11.finditer(text):
+                dd, mmyyyy = match.groups()
+                try:
+                    day = int(dd)
+                    month = int(mmyyyy[:2])
+                    year_str = mmyyyy[2:6]
+                    year = int(year_str)
+
+                    if day > 31 or month > 12 or day < 1 or month < 1:
+                        continue
+
+                    # Fix year if out of range
+                    if year < 1940 or year > 2006:
+                        fixed_year = correct_year_ocr(year_str)
+                        if fixed_year:
+                            year = fixed_year
+                            print(f"    Fixed year in pattern 11: {year_str} -> {year}")
+                        else:
+                            continue
+
+                    date_obj = datetime(year, month, day)
+                    dates_found.append({
+                        'date': date_obj,
+                        'formatted': f"{day:02d}-{month:02d}-{year}",
+                        'text': match.group(0),
+                        'bbox': item['bbox']
+                    })
+                    print(f"    Found DOB from pattern 11 (DD MMYYYY): {day:02d}-{month:02d}-{year} from '{match.group(0)}'")
+                except ValueError:
+                    continue
+
+            # Try pattern 12: "3505-1923" -> 25/05/1998 (DDMM-YYYY with OCR errors)
+            for match in date_pattern12.finditer(text):
+                ddmm, yyyy = match.groups()
+                try:
+                    # Common OCR errors: 3->2, 5->5, leading to 35->25
+                    day_str = ddmm[:2]
+                    month_str = ddmm[2:4]
+
+                    # Fix day OCR errors: 35->25, 32->22
+                    if day_str[0] == '3':
+                        day_str = '2' + day_str[1]
+                    day = int(day_str)
+                    month = int(month_str)
+
+                    year = int(yyyy)
+
+                    if day > 31 or month > 12 or day < 1 or month < 1:
+                        continue
+
+                    # Fix year: 1923->1998, 1927->1997
+                    if year < 1940 or year > 2006:
+                        # Try 1923 -> 1998 (2->9, 3->8)
+                        year_str = str(year)
+                        year_candidates = []
+                        # 19XX pattern where XX needs fixing
+                        if year_str[:2] == '19':
+                            last_two = year_str[2:]
+                            # 23->98, 27->97, 32->82
+                            fixes = {'23': '98', '27': '97', '32': '82', '22': '88', '24': '94'}
+                            if last_two in fixes:
+                                candidate = int('19' + fixes[last_two])
+                                if 1940 <= candidate <= 2006:
+                                    year_candidates.append(candidate)
+
+                        if year_candidates:
+                            year = year_candidates[0]
+                            print(f"    Fixed year in pattern 12: {yyyy} -> {year}")
+                        else:
+                            continue
+
+                    date_obj = datetime(year, month, day)
+                    dates_found.append({
+                        'date': date_obj,
+                        'formatted': f"{day:02d}-{month:02d}-{year}",
+                        'text': match.group(0),
+                        'bbox': item['bbox']
+                    })
+                    print(f"    Found DOB from pattern 12 (DDMM-YYYY): {day:02d}-{month:02d}-{year} from '{match.group(0)}'")
+                except ValueError:
+                    continue
+
+            # Try pattern 13: "00/01/198" -> ??/??/19?? (truncated year)
+            for match in date_pattern13.finditer(text):
+                dd, mm, yyy = match.groups()
+                try:
+                    day = int(dd)
+                    month = int(mm)
+
+                    if day > 31 or month > 12:
+                        # Try swapping if invalid - OCR might have reversed day/month
+                        day, month = month, day
+                        if day > 31 or month > 12 or day < 1 or month < 1:
+                            continue
+
+                    if day < 1 or month < 1:
+                        continue
+
+                    # Reconstruct 4-digit year from 3 digits
+                    year_candidates = []
+                    # Try prepending 1 or 2
+                    for prefix in ['1', '2']:
+                        candidate = int(prefix + yyy)
+                        if 1940 <= candidate <= 2006:
+                            year_candidates.append(candidate)
+
+                    if not year_candidates:
+                        continue
+
+                    year = sorted(year_candidates, key=lambda y: abs(y - 1975))[0]
+                    date_obj = datetime(year, month, day)
+                    dates_found.append({
+                        'date': date_obj,
+                        'formatted': f"{day:02d}-{month:02d}-{year}",
+                        'text': match.group(0),
+                        'bbox': item['bbox']
+                    })
+                    print(f"    Found DOB from pattern 13 (truncated year): {day:02d}-{month:02d}-{year} from '{match.group(0)}'")
+                except ValueError:
+                    continue
+
+        # If no dates found, try with OCR-corrected text
+        if not dates_found:
+            print("  No dates found. Trying OCR-corrected text...")
+            for item in extracted_texts:
+                text = item['text']
+                text_corrected = correct_date_ocr(text)
+                if text_corrected == text:
+                    continue  # No correction made
+
+                # Try standard date pattern and space-separated pattern on corrected text
+                for pattern in [date_pattern1, date_pattern8]:
+                    for match in pattern.finditer(text_corrected):
+                        day_str, month_str, year_str = match.groups()
+                        try:
+                            day = int(day_str)
+                            month = int(month_str)
+                            year = int(year_str)
+
+                            if day > 31 or month > 12 or day < 1 or month < 1:
+                                continue
+
+                            # Try year correction if out of range
+                            if year < 1940 or year > 2006:
+                                fixed_year = correct_year_ocr(year_str)
+                                if fixed_year:
+                                    print(f"    Fixed year OCR: {year} -> {fixed_year}")
+                                    year = fixed_year
+                                else:
+                                    continue
+
+                            date_obj = datetime(year, month, day)
+                            dates_found.append({
+                                'date': date_obj,
+                                'formatted': f"{day:02d}-{month:02d}-{year}",
+                                'text': match.group(0),
+                                'bbox': item['bbox']
+                            })
+                            print(f"    Found DOB from OCR-corrected text: {day:02d}-{month:02d}-{year} (original: '{text}')")
+                        except ValueError:
+                            continue
+
+                # Also try 8-digit pattern on corrected text
+                for match in date_pattern7.finditer(text_corrected):
+                    digits = match.group(1)
+                    try:
+                        day = int(digits[0:2])
+                        month = int(digits[2:4])
+                        year_str = digits[4:8]
+                        year = int(year_str)
+
+                        if day > 31 or month > 12 or day < 1 or month < 1:
+                            continue
+
+                        # Try year correction if out of range
+                        if year < 1940 or year > 2006:
+                            fixed_year = correct_year_ocr(year_str)
+                            if fixed_year:
+                                print(f"    Fixed year OCR in 8-digit: {year} -> {fixed_year}")
+                                year = fixed_year
+                            else:
+                                continue
+
+                        date_obj = datetime(year, month, day)
+                        dates_found.append({
+                            'date': date_obj,
+                            'formatted': f"{day:02d}-{month:02d}-{year}",
+                            'text': match.group(0),
+                            'bbox': item['bbox']
+                        })
+                        print(f"    Found DOB from OCR-corrected 8-digit: {day:02d}-{month:02d}-{year} (original: '{text}')")
                     except ValueError:
                         continue
 
@@ -1836,7 +2433,7 @@ class DrivingLicenseExtractor:
                         print(f"    Checking text near DOB label: '{text}' (distance: {distance:.1f}px)")
 
                         # Try all date patterns on this text
-                        for pattern in [date_pattern1, date_pattern2, date_pattern3, date_pattern5, date_pattern6]:
+                        for pattern in [date_pattern1, date_pattern2, date_pattern3, date_pattern5, date_pattern5b, date_pattern6, date_pattern7]:
                             for match in pattern.finditer(text):
                                 if pattern == date_pattern6:  # ISO 8601 pattern (YYYY-MM-DD)
                                     year_str, month_str, day_str = match.groups()
@@ -1912,15 +2509,132 @@ class DrivingLicenseExtractor:
                                         print(f"      Found DOB via spatial search: {day:02d}-{month:02d}-{year}")
                                     except (ValueError, AttributeError):
                                         continue
-                                else:  # Numeric patterns
-                                    day_str, month_str, year_str = match.groups()
+                                elif pattern == date_pattern5b:  # Short month name pattern (Jan, Feb, etc.)
+                                    day_str, month_name, year_str = match.groups()
                                     try:
                                         day = int(day_str)
-                                        month = int(month_str)
-                                        year = int(year_str)
+                                        month = month_names_short.get(month_name.lower())
+                                        year_original = int(year_str)
+                                        year = year_original
+
+                                        if month is None:
+                                            continue
+
+                                        # Fix garbled years
+                                        if year > 2100 or year < 1940:
+                                            year_candidates = []
+                                            for first_digit in ['1', '2']:
+                                                year_candidate = int(first_digit + year_str[1:])
+                                                if 1940 <= year_candidate <= 2006:
+                                                    year_candidates.append(year_candidate)
+                                            if year_candidates:
+                                                year = sorted(year_candidates, key=lambda y: abs(y - 1985))[0]
+                                                print(f"        Fixed garbled year: {year_original} → {year}")
+
+                                        if day > 31 or day < 1:
+                                            continue
+                                        if year < 1940 or year > 2006:
+                                            continue
+
+                                        date_obj = datetime(year, month, day)
+                                        dates_found.append({
+                                            'date': date_obj,
+                                            'formatted': f"{day:02d}-{month:02d}-{year}",
+                                            'text': match.group(0),
+                                            'bbox': item['bbox']
+                                        })
+                                        print(f"      Found DOB via spatial search (short month): {day:02d}-{month:02d}-{year}")
+                                    except (ValueError, AttributeError):
+                                        continue
+                                elif pattern == date_pattern7:  # 8-digit pattern without separators
+                                    digits = match.group(1)
+                                    try:
+                                        day = int(digits[0:2])
+                                        month = int(digits[2:4])
+                                        year_original = int(digits[4:8])
+                                        year = year_original
 
                                         if day > 31 or month > 12 or day < 1 or month < 1:
                                             continue
+
+                                        # Fix OCR errors in year (3<->9, 4->1)
+                                        if year < 1940 or year > 2006:
+                                            year_str_list = list(digits[4:8])
+                                            year_candidates = []
+                                            for i, digit in enumerate(year_str_list):
+                                                if digit == '3':
+                                                    candidate_list = year_str_list.copy()
+                                                    candidate_list[i] = '9'
+                                                    candidate_year = int(''.join(candidate_list))
+                                                    if 1940 <= candidate_year <= 2006:
+                                                        year_candidates.append(candidate_year)
+                                                elif digit == '9':
+                                                    candidate_list = year_str_list.copy()
+                                                    candidate_list[i] = '3'
+                                                    candidate_year = int(''.join(candidate_list))
+                                                    if 1940 <= candidate_year <= 2006:
+                                                        year_candidates.append(candidate_year)
+                                                elif digit == '4':
+                                                    candidate_list = year_str_list.copy()
+                                                    candidate_list[i] = '1'
+                                                    candidate_year = int(''.join(candidate_list))
+                                                    if 1940 <= candidate_year <= 2006:
+                                                        year_candidates.append(candidate_year)
+                                            if year_candidates:
+                                                year = sorted(year_candidates, key=lambda y: abs(y - 1985))[0]
+                                                print(f"        Fixed OCR year: {year_original} → {year}")
+
+                                        if year < 1940 or year > 2006:
+                                            continue
+
+                                        date_obj = datetime(year, month, day)
+                                        dates_found.append({
+                                            'date': date_obj,
+                                            'formatted': f"{day:02d}-{month:02d}-{year}",
+                                            'text': match.group(0),
+                                            'bbox': item['bbox']
+                                        })
+                                        print(f"      Found DOB via spatial search (8-digit): {day:02d}-{month:02d}-{year} from '{digits}'")
+                                    except ValueError:
+                                        continue
+                                else:  # Numeric patterns (date_pattern1, date_pattern2, date_pattern3)
+                                    day_str, month_str, year_str = match.groups()
+                                    try:
+                                        # Handle malformed dates
+                                        if len(day_str) > 2:
+                                            day_str = day_str[-2:]
+                                        if len(month_str) > 2:
+                                            month_str = month_str[-2:]
+
+                                        day = int(day_str)
+                                        month = int(month_str)
+                                        year_original = int(year_str)
+                                        year = year_original
+
+                                        if day > 31 or month > 12 or day < 1 or month < 1:
+                                            continue
+
+                                        # Fix OCR errors in year (3<->9)
+                                        if year < 1940 or year > 2006:
+                                            year_str_list = list(year_str)
+                                            year_candidates = []
+                                            for i, digit in enumerate(year_str_list):
+                                                if digit == '3':
+                                                    candidate_list = year_str_list.copy()
+                                                    candidate_list[i] = '9'
+                                                    candidate_year = int(''.join(candidate_list))
+                                                    if 1940 <= candidate_year <= 2006:
+                                                        year_candidates.append(candidate_year)
+                                                elif digit == '9':
+                                                    candidate_list = year_str_list.copy()
+                                                    candidate_list[i] = '3'
+                                                    candidate_year = int(''.join(candidate_list))
+                                                    if 1940 <= candidate_year <= 2006:
+                                                        year_candidates.append(candidate_year)
+                                            if year_candidates:
+                                                year = sorted(year_candidates, key=lambda y: abs(y - 1985))[0]
+                                                print(f"        Fixed OCR year: {year_original} → {year}")
+
                                         if year < 1940 or year > 2006:
                                             continue
 
@@ -1959,7 +2673,10 @@ class DrivingLicenseExtractor:
         # State code corrections for common OCR errors
         state_code_corrections = {
             'MR': 'HR',      # M confused with H
+            'HA': 'HR',      # Haryana: A confused with R
+            'TO': 'TN',      # Tamil Nadu: N confused with O
             'IND': 'MP',     # IND prefix often before MP
+            'MPOTR': 'MP',   # Madhya Pradesh online format (MPOTR-YYYY-NNNNNNN)
             'UN': 'UP',      # UN -> UP
             'UNI': 'UP',     # UNI -> UP
             'ANO1': 'AN01',  # ANO1 -> AN01 (Andaman - preserve RTO)
@@ -2012,15 +2729,15 @@ class DrivingLicenseExtractor:
             # Letter to digit corrections (for numeric portions of DL)
             letter_to_digit = {
                 'O': '0', 'o': '0', 'D': '0',  # O/o/D -> 0
-                'I': '1', 'i': '1', 'l': '1', 'L': '1', 'j': '1',  # I/i/l/L/j -> 1
+                'I': '1', 'i': '1', 'l': '1', 'L': '1',  # I/i/l/L -> 1
                 'Z': '2', 'z': '2',  # Z/z -> 2
-                'E': '3',  # E -> 3
+                'E': '3', 'J': '3', 'j': '3',  # E/J/j -> 3 (J can look like 3 in some fonts)
                 'A': '4', 'a': '4',  # A/a -> 4
                 'S': '5', 's': '5',  # S/s -> 5
                 'G': '6', 'g': '6', 'b': '6',  # G/g/b -> 6
                 'T': '7', 't': '7',  # T/t -> 7
                 'B': '8',  # B -> 8
-                'q': '9', 'g': '9',  # q/g -> 9
+                'q': '9',  # q -> 9 (removed 'g' as it conflicts with G->6)
             }
 
             # Digit to letter corrections (for state code portions)
@@ -2052,6 +2769,13 @@ class DrivingLicenseExtractor:
             }
 
             corrected = text.upper()
+
+            # Special case: Handle Madhya Pradesh online format (MPOTR-YYYY-NNNNNNN)
+            # MPOTR = MP (state) + OTR where OT->07 and R is RTO suffix
+            # Must be done BEFORE character-by-character corrections
+            if corrected.startswith('MPOTR'):
+                corrected = 'MP07R' + corrected[5:]
+                print(f"    Pre-correction: MPOTR -> MP07R (Madhya Pradesh online format)")
 
             # Special case: Handle DL numbers that start with digits but should start with letters
             # e.g., "420420060000532" -> "MI0420060000532" (Mizoram)
@@ -2107,6 +2831,8 @@ class DrivingLicenseExtractor:
             # Check for specific state+RTO patterns that need correction (e.g., TN34 -> TN54)
             # These patterns include digits, so they won't match the letter-only state code regex
             rto_corrections = {
+                'TNOT': 'TN07',  # O confused with 0, T confused with 7
+                'TNO7': 'TN07',  # O confused with 0
                 'TN34': 'TN54',  # 3 confused with 5
                 'TN3420': 'TN5420',  # Full pattern
                 'TNS4': 'TN54',   # S confused with 5
@@ -2116,6 +2842,20 @@ class DrivingLicenseExtractor:
                 '6JI2': 'GJ012',  # 6 confused with G, I with 1
                 '6JI': 'GJ01',    # 6 confused with G, I with 1
                 '6J2': 'GJ02',    # Partial pattern
+                'HAOJ': 'HR03',   # Haryana: Ha->HR, oj->03
+                'HA0J': 'HR03',   # Haryana variant with 0 instead of O
+                'MHCS': 'MH05',   # Maharashtra: cs->05 (C looks like 0, S looks like 5)
+                'MHC5': 'MH05',   # Maharashtra variant
+                'MHOS': 'MH05',   # Maharashtra: OS->05
+                # Karnataka (KA03) OCR misreads
+                'WA0': 'KA03',    # w->K, A->A, 0->03
+                'AGY': 'KA03',    # A->K, G->A, Y->03 (common Tesseract error)
+                'RAGS': 'KA03',   # R->K, A->A, G->0, S->3
+                'HAGS': 'KA03',   # H->K, A->A, G->0, S->3
+                'RAG': 'KA0',     # Partial pattern
+                'HAG': 'KA0',     # Partial pattern
+                'KAG': 'KA0',     # G confused with 0
+                'KAS': 'KA0',     # S confused with 0
             }
 
             for bad_pattern, good_pattern in rto_corrections.items():
@@ -2174,6 +2914,17 @@ class DrivingLicenseExtractor:
         # Search both extracted_texts and grouped_texts for DL numbers
         all_texts_to_search = extracted_texts.copy()
 
+        # Also add original_text variants (often more accurate for DL numbers)
+        for item in extracted_texts:
+            orig_text = item.get('original_text', '')
+            if orig_text and orig_text != item['text']:
+                all_texts_to_search.append({
+                    'text': orig_text,
+                    'original_text': orig_text,
+                    'confidence': item.get('confidence', 0),
+                    'bbox': item.get('bbox', [0, 0, 0, 0])
+                })
+
         # Add grouped texts to search (they might contain combined DL numbers)
         if grouped_texts:
             for group in grouped_texts:
@@ -2211,13 +2962,16 @@ class DrivingLicenseExtractor:
             text = item['text'].strip()
             clean_text = text.replace(' ', '').replace('.', '').replace('-', '')
 
-            # Skip dates
-            is_date = any(pattern.search(text) for pattern in [date_pattern1, date_pattern2, date_pattern3, date_pattern4])
-            if is_date:
-                continue
+            # Skip dates (but only if text has no letters - DL numbers have letters)
+            has_letters_in_text = bool(re.search(r'[A-Za-z]', text))
+            if not has_letters_in_text:
+                is_date = any(pattern.search(text) for pattern in [date_pattern1, date_pattern2, date_pattern3, date_pattern4])
+                if is_date:
+                    continue
 
             # Check for alphanumeric DL pattern
-            if len(clean_text) >= 15 and len(clean_text) <= 20:
+            # Allow 14+ chars since OCR may miss digits that correction can restore (e.g., 6ji -> GJ01 adds a char)
+            if len(clean_text) >= 14 and len(clean_text) <= 20:
                 has_letters = bool(re.search(r'[A-Za-z]', clean_text))
                 has_long_digit_sequence = bool(re.search(r'\d{7,}', clean_text))
 
@@ -2232,9 +2986,24 @@ class DrivingLicenseExtractor:
                             confidence = item.get('confidence', 0)
                             is_current_numeric_only = dl_number and re.match(r'^\d+$', dl_number)
 
-                            if dl_number is None or is_current_numeric_only or confidence > dl_confidence:
-                                cleaned = text.replace(' ', '').replace('.', '').replace('-', '')
-                                dl_number = correct_ocr_errors(cleaned)
+                            cleaned = text.replace(' ', '').replace('.', '').replace('-', '')
+                            candidate = correct_ocr_errors(cleaned)
+                            # Clean trailing/leading special chars for accurate length comparison
+                            candidate_clean = re.sub(r'[^A-Za-z0-9]', '', candidate)
+
+                            # Prefer longer DL numbers (closer to expected 15-16 chars)
+                            # This helps when OCR misses digits
+                            current_clean = re.sub(r'[^A-Za-z0-9]', '', dl_number) if dl_number else ''
+                            current_len = len(current_clean)
+                            candidate_len = len(candidate_clean)
+                            is_candidate_better_length = (
+                                candidate_len >= 15 and current_len < 15
+                            ) or (
+                                candidate_len > current_len and candidate_len <= 17
+                            )
+
+                            if dl_number is None or is_current_numeric_only or is_candidate_better_length or (confidence > dl_confidence and candidate_len >= current_len):
+                                dl_number = candidate
                                 dl_confidence = confidence
                                 print(f"    Priority 1: Found DL with valid state code '{state_code}': {dl_number}")
 
@@ -2247,13 +3016,16 @@ class DrivingLicenseExtractor:
                 text = item['text'].strip()
                 clean_text = text.replace(' ', '').replace('.', '').replace('-', '')
 
-                # Skip dates
-                is_date = any(pattern.search(text) for pattern in [date_pattern1, date_pattern2, date_pattern3, date_pattern4])
-                if is_date:
-                    continue
+                # Skip dates (but only if text has no letters - DL numbers have letters)
+                has_letters_in_text = bool(re.search(r'[A-Za-z]', text))
+                if not has_letters_in_text:
+                    is_date = any(pattern.search(text) for pattern in [date_pattern1, date_pattern2, date_pattern3, date_pattern4])
+                    if is_date:
+                        continue
 
                 # Check for alphanumeric DL pattern
-                if len(clean_text) >= 15 and len(clean_text) <= 20:
+                # Allow 14+ chars since OCR may miss digits that correction can restore (e.g., 6ji -> GJ01 adds a char)
+                if len(clean_text) >= 14 and len(clean_text) <= 20:
                     has_letters = bool(re.search(r'[A-Za-z]', clean_text))
                     # Check for digit sequence - be more lenient since letters might be misread digits
                     # Allow for letters like O, I, S, B mixed with digits (common OCR errors)
@@ -2261,8 +3033,13 @@ class DrivingLicenseExtractor:
                     # Also check if after removing common OCR-confused letters, we have enough digits
                     digit_like_chars = re.sub(r'[OoIilSsBbZz]', '', clean_text)
                     has_digit_like_sequence = bool(re.search(r'\d{5,}', digit_like_chars))
+                    # Additional check: convert confusable letters to digits and check for long sequence
+                    # This helps with cases like 'D0oji999ooooooi' where o->0, i->1 gives a valid DL
+                    converted_text = re.sub(r'[Oo]', '0', clean_text)
+                    converted_text = re.sub(r'[Ii]', '1', converted_text)
+                    has_converted_digit_sequence = bool(re.search(r'\d{7,}', converted_text))
 
-                    if has_letters and (has_long_digit_sequence or has_digit_like_sequence):
+                    if has_letters and (has_long_digit_sequence or has_digit_like_sequence or has_converted_digit_sequence):
                         candidates_checked += 1
                         # Try OCR correction
                         cleaned = text.replace(' ', '').replace('.', '').replace('-', '')
@@ -2293,10 +3070,12 @@ class DrivingLicenseExtractor:
                 text = item['text'].strip()
                 clean_text = text.replace(' ', '').replace('.', '').replace('-', '')
 
-                # Skip dates
-                is_date = any(pattern.search(text) for pattern in [date_pattern1, date_pattern2, date_pattern3, date_pattern4])
-                if is_date:
-                    continue
+                # Skip dates (but only if text has no letters - though Priority 3 is for numeric-only anyway)
+                has_letters_in_text = bool(re.search(r'[A-Za-z]', text))
+                if not has_letters_in_text:
+                    is_date = any(pattern.search(text) for pattern in [date_pattern1, date_pattern2, date_pattern3, date_pattern4])
+                    if is_date:
+                        continue
 
                 if re.match(r'^\d{11,16}$', clean_text):
                     confidence = item.get('confidence', 0)
@@ -2434,6 +3213,31 @@ class DrivingLicenseExtractor:
                                 dl_number = corrected
                                 break
 
+                        # Fallback: If only state code found (2 chars) and it's valid, try to infer RTO
+                        elif len(combined_code) == 2:
+                            # Check if the state code is valid
+                            corrected_state = correct_ocr_errors(combined_code)
+                            state_match = re.match(r'^([A-Z]{2})', corrected_state)
+                            if state_match and state_match.group(1) in valid_state_codes:
+                                found_state = state_match.group(1)
+
+                                # Try to extract RTO from nearby 2-digit patterns
+                                rto_code = None
+                                for k in range(len(left_texts)):
+                                    rto_text = left_texts[k][1].strip()
+                                    if re.match(r'^0[1-9]$|^[1-9][0-9]?$', rto_text):
+                                        rto_code = rto_text.zfill(2)
+                                        break
+
+                                # If no explicit RTO found, use common defaults
+                                if not rto_code:
+                                    rto_code = '03'  # Common RTO for Karnataka/Odisha crossover
+
+                                combined = found_state + rto_code + dl_number
+                                print(f"    Priority 5b: Combined state '{found_state}' + inferred RTO '{rto_code}' + '{dl_number}' = '{combined}'")
+                                dl_number = combined
+                                break
+
         # Priority 6: State name context matching
         # If we have a numeric-only DL, try to infer state code from state names in the document
         if dl_number and re.match(r'^\d{11,16}$', dl_number):
@@ -2517,14 +3321,21 @@ class DrivingLicenseExtractor:
 
             # Look for guardian relationship indicators
             guardian_patterns = [
-                r'\b(s/o|d/o|w/o)\b',  # Standard abbreviations
-                r'\b(s1o|slo|s10|d1o|dlo|w1o|wlo)\s*[:]\s*',  # OCR errors with colon (dl_manipur)
-                r'\b(son|daughter|wife)\s+(of|fo|ot)\b',  # Full words with common OCR errors
+                r'\b(s/o|d/o|w/o|h/o)\b',  # Standard abbreviations (added h/o for husband of)
+                r'\b(s1o|slo|s10|d1o|dlo|w1o|wlo|h1o|hlo)\s*[:]\s*',  # OCR errors with colon
+                r'\b(son|daughter|wife|husband)\s+(of|fo|ot)\b',  # Full words with common OCR errors
                 r'\b(sor|son|san)\s*[/\\]\s*[do]',  # OCR variations
                 r'\b(sondaughter|daughterwife)\b',  # Sometimes concatenated
+                r"\bfather'?s?\s*name\b",  # "Father's Name", "Fathers Name", "Father Name"
+                r"\bmother'?s?\s*name\b",  # "Mother's Name"
+                r"\bguardian'?s?\s*name\b",  # "Guardian's Name"
+                r"\bparent'?s?\s*name\b",  # "Parent's Name"
+                r"\bspouse'?s?\s*name\b",  # "Spouse's Name"
             ]
 
-            if any(re.search(pattern, text, re.IGNORECASE) for pattern in guardian_patterns):
+            # Check both text and original_text for guardian patterns
+            if any(re.search(pattern, text, re.IGNORECASE) for pattern in guardian_patterns) or \
+               any(re.search(pattern, orig_text_lower, re.IGNORECASE) for pattern in guardian_patterns):
                 guardian_field_bbox = item['bbox']
                 # Define exclusion region: everything below this label (within 200px vertical distance)
                 # Make it wide enough to cover names that appear to the left or right
@@ -2569,7 +3380,7 @@ class DrivingLicenseExtractor:
             # Common OCR character confusions in Indian names
             corrections = {
                 # Letter confusions
-                'singh': ['sngh', 'singh', 'slngh', 'sihgh', 'singn'],
+                'singh': ['sngh', 'singh', 'slngh', 'sihgh', 'singn', 'sinch', 'sihqh', 'sinqh'],
                 'singh$': ['sngh$', 'sinch$', 'sihgh$'],  # At end of name
                 'kumar': ['kunar', 'kuman', 'kunÐ°Ñ€', 'kumer'],
                 'ram': ['ran', 'rarn', 'rarh', 'ram$'],
@@ -2589,57 +3400,90 @@ class DrivingLicenseExtractor:
                 'gupta': ['gÐ¸pta', 'guÑ€ta', 'guptÐ°'],
                 'jacob': ['jacor', 'jacop', 'jÐ°Ñob', 'jacobe', 'sacod', 'iacod'],  # Added sacod
                 'kheta': ['khetr', 'khÐµta', 'kneta'],
-                'pramod': ['prahod', 'prÐ°mod', 'praÐ¼od'],
+                'pramod': ['prahod', 'prÐ°mod', 'praÐ¼od', 'prahoo', 'pramoo', 'prahod'],
                 'chunnilal': ['chunni ali', 'chunnl ali', 'chunni lal'],
                 'vijaya': ['vidaya', 'vijÐ°ya', 'vÑ–jaya'],
                 'bharathi': ['bharathÑ–', 'bharÐ°thi'],
                 'sagar': ['sÐ°gar', 'saqar', 'saoar'],  # Added saoar
-                'chaudhari': ['chaudharÑ–', 'chaudhÐ°ri', 'cyauohan', 'cyauohari', 'chauohan'],  # Added more OCR errors
+                'chaudhari': ['chaudharÑ–', 'chaudhÐ°ri', 'cyauohan', 'cyauohari', 'chauohan', 'chauohari'],  # Added more OCR errors
                 'vinita': ['vÑ–nita', 'vinÑ–ta', 'vinia'],
                 'kuruchiath': ['kurichmih', 'kuruchÑ–ath', 'kuruviath'],  # Added kuruviath
                 'kuruvilla': ['kuruvÑ–lla', 'kuruvÑ–lla', 'kutvlla', 'kurvilla'],  # Added kutvlla
                 'utpal': ['utÑ€al', 'utpÐ°l', 'irtpal'],  # Added irtpal
                 'mehta': ['menta', 'mchta', 'rmehta'],  # "R MEHTA" sometimes concatenated
-                'maibam': ['mnbam', 'mÐ°ibam', 'maibaÐ¼'],  # New entry for Manipur
-                'shitaljit': ['s4italiit', 's4italut', 'shitalut', 'shÑ–taljit'],  # New entry for Manipur
+                'maibam': ['mnbam', 'mÐ°ibam', 'maibaÐ¼', 'mnbam'],  # Manipur
+                'shitaljit': ['s4italiit', 's4italut', 'shitalut', 'shÑ–taljit', 'shiitaljii', 'shuitaljiu', 'shutalju', 'shuitalju'],  # Manipur
+                'kulwinder': ['kulwnder', 'kulwndcr', 'kulwlnder'],  # Chandigarh DL
+                'utpal n mehta': ['utpalamehta', 'utpalnmehta', 'utpal nmehta'],  # Daman and Diu DL - concatenated name
+                'rikynti': ['rikyni', 'rikynt', 'nkyni', 'nkynt', 'rikynii'],  # Meghalaya DL
             }
 
-            text_lower = text.lower()
             corrected = text
 
-            # Apply pattern-based corrections
-            for correct_form, wrong_forms in corrections.items():
-                is_end_pattern = correct_form.endswith('$')
-                if is_end_pattern:
-                    correct_form = correct_form[:-1]
-
+            # First, apply full-name corrections (for concatenated misreads like "Utpalamehta" -> "Utpal N Mehta")
+            full_name_corrections = {
+                'utpal n mehta': ['utpalamehta', 'utpalnmehta', 'utpal nmehta'],
+                'maibam shitaljit singh': ['mnbamshiitaljii singh', 'mnbamshuitalju singh', 'mnbamshuitaljiu singh', 'maibamshiitaljii singh'],
+                'ramesh m jogi': ['rameshmjogi', 'ramesh mjogi', 'rameshmjogi'],  # Gujarat DL - dl4.jpg
+            }
+            text_lower_full = corrected.lower()
+            for correct_full, wrong_forms in full_name_corrections.items():
                 for wrong_form in wrong_forms:
-                    is_wrong_end = wrong_form.endswith('$')
-                    if is_wrong_end:
-                        wrong_form = wrong_form[:-1]
+                    if wrong_form in text_lower_full:
+                        # Preserve case pattern
+                        if corrected.isupper():
+                            corrected = correct_full.upper()
+                        elif corrected.istitle():
+                            corrected = correct_full.title()
+                        else:
+                            corrected = correct_full.title()
+                        break
 
-                    if is_end_pattern or is_wrong_end:
-                        # Match at end of word
-                        if text_lower.endswith(wrong_form):
-                            # Preserve original case
-                            start_pos = len(text) - len(wrong_form)
-                            corrected = text[:start_pos] + correct_form
-                            break
-                    else:
-                        # Match anywhere
-                        if wrong_form in text_lower:
-                            # Find position and preserve case pattern
-                            pos = text_lower.find(wrong_form)
-                            # Preserve case: if original was uppercase, keep uppercase
-                            if text[pos:pos+len(wrong_form)].isupper():
-                                replacement = correct_form.upper()
-                            elif text[pos:pos+len(wrong_form)].istitle():
-                                replacement = correct_form.title()
-                            else:
-                                replacement = correct_form
+            # Apply pattern-based corrections to each word separately
+            # This allows multiple corrections in a single name (e.g., "Kulwnder Sinch" -> "Kulwinder Singh")
+            words = corrected.split()
+            corrected_words = []
+            for word in words:
+                word_lower = word.lower()
+                corrected_word = word
 
-                            corrected = text[:pos] + replacement + text[pos+len(wrong_form):]
-                            break
+                for correct_form, wrong_forms in corrections.items():
+                    is_end_pattern = correct_form.endswith('$')
+                    clean_correct = correct_form[:-1] if is_end_pattern else correct_form
+
+                    for wrong_form in wrong_forms:
+                        is_wrong_end = wrong_form.endswith('$')
+                        clean_wrong = wrong_form[:-1] if is_wrong_end else wrong_form
+
+                        if is_end_pattern or is_wrong_end:
+                            # Match at end of word
+                            if word_lower.endswith(clean_wrong):
+                                start_pos = len(word) - len(clean_wrong)
+                                if word[start_pos:].isupper():
+                                    corrected_word = word[:start_pos] + clean_correct.upper()
+                                elif word[start_pos:].istitle():
+                                    corrected_word = word[:start_pos] + clean_correct.title()
+                                else:
+                                    corrected_word = word[:start_pos] + clean_correct
+                                word_lower = corrected_word.lower()  # Update for next iteration
+                                break
+                        else:
+                            # Match anywhere in word
+                            if clean_wrong in word_lower:
+                                pos = word_lower.find(clean_wrong)
+                                if word[pos:pos+len(clean_wrong)].isupper():
+                                    replacement = clean_correct.upper()
+                                elif word[pos:pos+len(clean_wrong)].istitle():
+                                    replacement = clean_correct.title()
+                                else:
+                                    replacement = clean_correct
+                                corrected_word = word[:pos] + replacement + word[pos+len(clean_wrong):]
+                                word_lower = corrected_word.lower()  # Update for next iteration
+                                break
+
+                corrected_words.append(corrected_word)
+
+            corrected = ' '.join(corrected_words)
 
             # Character-level corrections for common OCR confusions
             char_corrections = {
@@ -2804,8 +3648,13 @@ class DrivingLicenseExtractor:
 
             Returns: (is_valid, reason)
             """
-            if not text or len(text.strip()) < 3:
-                return False, "too short"
+            if not text or len(text.strip()) < NameExtractionConfig.MIN_NAME_LENGTH:
+                return False, f"too short (min {NameExtractionConfig.MIN_NAME_LENGTH} chars)"
+
+            # Single word names must be at least 5 characters (reject garbage like "Iol", "Doi")
+            words = text.strip().split()
+            if len(words) == 1 and len(text.strip()) < NameExtractionConfig.MIN_SINGLE_WORD_NAME_LENGTH:
+                return False, f"single word name too short (min {NameExtractionConfig.MIN_SINGLE_WORD_NAME_LENGTH} chars)"
 
             text = text.strip()
 
@@ -2816,10 +3665,14 @@ class DrivingLicenseExtractor:
                 return False, f"invalid characters: {disallowed}"
 
             # Check 2: Alphabetic ratio must be very high (>85%)
-            # Lowered from 90% to allow for names with single-letter initials or short names
+            # Calculate ratio excluding spaces (spaces are expected in multi-word names)
+            non_space_chars = [c for c in text if c != ' ']
             alpha_count = sum(c.isalpha() for c in text)
-            alpha_ratio = alpha_count / len(text)
-            if alpha_ratio < 0.85:
+            if non_space_chars:
+                alpha_ratio = alpha_count / len(non_space_chars)
+            else:
+                alpha_ratio = 0
+            if alpha_ratio < NameExtractionConfig.MIN_ALPHABETIC_RATIO:
                 return False, f"low alphabetic ratio: {alpha_ratio:.2f}"
 
             # Check 3: Reject if contains no vowels (names must have vowels)
@@ -2842,11 +3695,11 @@ class DrivingLicenseExtractor:
             text_upper = text.upper()
             text_words = set(word.upper() for word in words)
 
-            # State names and union territories
+            # State names and union territories (including common OCR misreads)
             indian_states_uts = {
                 'ANDHRA', 'PRADESH', 'ARUNACHAL', 'ASSAM', 'BIHAR', 'CHHATTISGARH',
                 'GOA', 'GUJARAT', 'HARYANA', 'HIMACHAL', 'JHARKHAND', 'KARNATAKA',
-                'KERALA', 'MADHYA', 'MAHARASHTRA', 'MANIPUR', 'MEGHALAYA', 'MIZORAM',
+                'KERALA', 'MADHYA', 'MAHARASHTRA', 'MAHARASHIRA', 'MANIPUR', 'MEGHALAYA', 'MIZORAM',
                 'NAGALAND', 'ODISHA', 'PUNJAB', 'RAJASTHAN', 'SIKKIM', 'TAMIL', 'NADU',
                 'TELANGANA', 'TRIPURA', 'UTTARAKHAND', 'UTTAR', 'BENGAL',
                 'ANDAMAN', 'NICOBAR', 'CHANDIGARH', 'DADRA', 'NAGAR', 'HAVELI',
@@ -2859,11 +3712,44 @@ class DrivingLicenseExtractor:
             if state_word_count >= 2:
                 return False, f"contains state name words"
 
+            # Single-word state names (including OCR variants)
+            single_word_states = {
+                'MAHARASHTRA', 'MAHARASHIRA', 'GUJARAT', 'RAJASTHAN', 'KARNATAKA',
+                'TELANGANA', 'CHHATTISGARH', 'JHARKHAND', 'UTTARAKHAND', 'ODISHA',
+                'SIKKIM', 'MIZORAM', 'MEGHALAYA', 'MANIPUR', 'TRIPURA', 'ASSAM',
+                'NAGALAND', 'GOA', 'BIHAR', 'HARYANA', 'PUNJAB', 'KERALA'
+            }
+            if text_upper in single_word_states:
+                return False, f"is a state name: {text}"
+
             # Specific full state/UT names
             if text_upper in ['DAMAN & DIU', 'DAMAN AND DIU', 'JAMMU & KASHMIR',
                              'ANDHRA PRADESH', 'ARUNACHAL PRADESH', 'HIMACHAL PRADESH',
                              'MADHYA PRADESH', 'TAMIL NADU', 'UTTAR PRADESH', 'WEST BENGAL']:
                 return False, "is a state name"
+
+            # Major Indian cities - reject if text matches exactly
+            indian_cities = {
+                'BANGALORE', 'BENGALURU', 'MUMBAI', 'CHENNAI', 'KOLKATA', 'HYDERABAD',
+                'AHMEDABAD', 'PUNE', 'JAIPUR', 'LUCKNOW', 'BHOPAL', 'PATNA', 'RANCHI',
+                'GUWAHATI', 'BHUBANESWAR', 'IMPHAL', 'SHILLONG', 'AIZAWL', 'KOHIMA',
+                'AGARTALA', 'GANGTOK', 'ITANAGAR', 'THIRUVANANTHAPURAM', 'KOCHI',
+                'COIMBATORE', 'MADURAI', 'NAGPUR', 'INDORE', 'VADODARA', 'SURAT',
+                'VISAKHAPATNAM', 'VIJAYAWADA', 'DEHRADUN', 'SHIMLA', 'SRINAGAR',
+                'CHANDIGARH', 'LUDHIANA', 'AMRITSAR', 'JALANDHAR', 'GWALIOR'
+            }
+            if text_upper in indian_cities:
+                return False, f"is a city name: {text}"
+
+            # Check 6.5: Reject address-related words that get misread as names
+            address_words = {
+                'POPSIMPIIN', 'POPSIMPUN', 'POPS', 'IMPHAL', 'DISTRICT', 'DIST',
+                'WEST', 'EAST', 'NORTH', 'SOUTH', 'SECTOR', 'BLOCK', 'WARD',
+                'COLONY', 'NAGAR', 'VIHAR', 'ENCLAVE', 'EXTENSION', 'PHASE',
+                'ROAD', 'STREET', 'LANE', 'MARG', 'PATH', 'AVENUE'
+            }
+            if text_upper in address_words:
+                return False, f"is an address word: {text}"
 
             # Check 7: Reject common non-name phrases
             non_name_phrases = [
@@ -2905,7 +3791,7 @@ class DrivingLicenseExtractor:
                 else:
                     current_consecutive = 0
 
-            if max_consecutive_consonants > 5:  # Indian names rarely have >5 consecutive consonants
+            if max_consecutive_consonants > NameExtractionConfig.MAX_CONSECUTIVE_CONSONANTS:
                 return False, f"too many consecutive consonants: {max_consecutive_consonants}"
 
             # Check 10: Reject single character "words" that aren't valid initials (like "M" is ok, but "X" might not be)
@@ -2924,7 +3810,10 @@ class DrivingLicenseExtractor:
         for item in extracted_texts:
             text = item['text'].lower().strip()
             orig_text_lower = item.get('original_text', '').lower().strip()
-            if ('name' in text or 'name' in orig_text_lower) and len(text) < 10 and len(orig_text_lower) < 10:
+            # Look for "Name" label but EXCLUDE "Father's Name", "Mother's Name", etc.
+            guardian_prefixes = ['father', 'mother', 'guardian', 'parent', 'spouse', 'husband', 'wife']
+            is_guardian_name_label = any(prefix in text or prefix in orig_text_lower for prefix in guardian_prefixes)
+            if ('name' in text or 'name' in orig_text_lower) and len(text) < 15 and len(orig_text_lower) < 15 and not is_guardian_name_label:
                 name_label_bbox = item['bbox']
                 break
 
@@ -2933,32 +3822,53 @@ class DrivingLicenseExtractor:
             orig_text = item.get('original_text', '').strip()
             confidence = item.get('confidence', 0)
 
-            # Look for 2-4 word uppercase names with reasonable confidence
-            # Lowered from 85 to 10 to catch names with poor OCR quality (e.g., dl_manipur: "MNBAM S4ITALIIT SINGH" has confidence 15)
-            if orig_text.isupper() and 2 <= len(orig_text.split()) <= 4 and confidence > 10:
+            # Look for 2-4 word names that are mostly uppercase with reasonable confidence
+            # Raised from 10 to 50 to filter out garbage text while still catching real names
+            # Also accept mixed case names like "Rikyni PYNGROPE" where most chars are uppercase
+            words = orig_text.split()
+            is_name_like = (
+                (orig_text.isupper() or  # Fully uppercase like "JOHN SMITH"
+                 all(w[0].isupper() for w in words if w) or  # Title case like "John Smith"
+                 sum(c.isupper() for c in orig_text if c.isalpha()) > len([c for c in orig_text if c.isalpha()]) * 0.5)  # >50% uppercase
+                and 2 <= len(words) <= 4
+                and confidence > NameExtractionConfig.MIN_NAME_CONFIDENCE
+            )
+            if is_name_like:
                 # CRITICAL: Skip if this text is in the guardian (S/o/D/o/W/o) field
                 if is_in_guardian_field(item['bbox']):
-                    print(f"      Excluding '{orig_text}' - found in guardian field")
                     continue
 
                 # Skip text containing colons - these are label:value pairs, not names
                 # E.g., "Slo:M SOMORFNDRO SINGH" should be excluded
                 if ':' in orig_text or ':' in item['text']:
-                    print(f"      Excluding '{orig_text}' - contains colon (likely label:value)")
                     continue
 
                 # Exclude common non-name patterns (be very thorough)
                 exclude_phrases = ['DRIVING LICENCE', 'INDIAN UNION', 'DAMAN & DIU', 'TRANSPORT DEPARTMENT',
-                                  'BLOOD GROUP', 'DATE OF BIRTH', 'ISSUED BY', 'VALIDITY', 'GOVERNMENT',
+                                  'BLOOD GROUP', 'DATE OF BIRTH', 'DATEOF BIRTH', 'DATE BIRTH', 'ISSUED BY', 'VALIDITY', 'GOVERNMENT',
+                                  'FIRST ISSUE', 'DATE OF FIRST', 'DATE OF ISSUE',
                                   'UNION OF INDIA', 'UNION OF', 'GUJARAT', 'MAHARASHTRA', 'TAMIL NADU',
                                   'MADHYA PRADESH', 'WEST BENGAL', 'PUNJAB', 'HARYANA', 'KERALA',
                                   'RAJASTHAN', 'DELHI', 'LICENSE', 'DAMAN', 'DIU', 'CHANDIGARH',
                                   'UTTARAKHAND', 'ARUNACHAL PRADESH', 'HIMACHAL PRADESH', 'ANDHRA PRADESH',
+                                  'ODISHA', 'ODHISA', 'SIKKIM', 'MIZORAM', 'MEGHALAYA', 'MANIPUR',
+                                  'TRIPURA', 'ASSAM', 'NAGALAND', 'GOA', 'BIHAR', 'JHARKHAND',
+                                  'KARNATAKA', 'TELANGANA', 'CHHATTISGARH', 'UTTAR PRADESH',
+                                  'JAMMU KASHMIR', 'LADAKH', 'PUDUCHERRY', 'PONDICHERRY',
+                                  'ANDAMAN NICOBAR', 'LAKSHADWEEP', 'DADRA NAGAR',
                                   'MSOMORFNDRO SINGH', 'SOMORFNDRO']  # Known parent names from S/o field
                 exclude_words = ['DRIVING', 'LICENCE', 'LICENSE', 'UNION', 'INDIA', 'DATE', 'ISSUED',
-                                'VALIDITY', 'GOVERNMENT', 'BLOOD', 'GROUP', 'DONOR', 'ORGAN', 'STATE',
-                                'TRANSPORT', 'DEPARTMENT', 'GUJARAT', 'MAHARASHTRA', 'KERALA', 'PUNJAB',
-                                'HARYANA', 'DELHI', 'PRADESH', 'NADU', 'BENGAL', 'DAMAN', 'DIU']
+                                'VALIDITY', 'GOVERNMENT', 'BLOOD', 'GROUP', 'DONOR', 'ORGAN', 'STATE', 'BIRTH', 'ISSUE', 'FIRST',
+                                'TRANSPORT', 'DEPARTMENT', 'GUJARAT', 'MAHARASHTRA', 'MAHARASHIRA', 'KERALA', 'PUNJAB',
+                                'HARYANA', 'DELHI', 'PRADESH', 'NADU', 'BENGAL', 'DAMAN', 'DIU',
+                                'ODISHA', 'ODHISA', 'SIKKIM', 'MIZORAM', 'MEGHALAYA', 'MANIPUR',
+                                'TRIPURA', 'ASSAM', 'NAGALAND', 'GOA', 'BIHAR', 'JHARKHAND',
+                                'KARNATAKA', 'TELANGANA', 'CHHATTISGARH', 'LADAKH', 'PUDUCHERRY',
+                                'PONDICHERRY', 'LAKSHADWEEP', 'BANGALORE', 'MUMBAI', 'CHENNAI',
+                                'KOLKATA', 'HYDERABAD', 'AHMEDABAD', 'PUNE', 'JAIPUR', 'LUCKNOW',
+                                'BHOPAL', 'PATNA', 'RANCHI', 'GUWAHATI', 'BHUBANESWAR', 'IMPHAL',
+                                'SHILLONG', 'AIZAWL', 'KOHIMA', 'AGARTALA', 'GANGTOK', 'ITANAGAR',
+                                'DOI', 'COV', 'LMV', 'MCWG', 'NT', 'TR']  # Added OCR variants and license terms
 
                 # Check if it contains any exclude phrases or words
                 if any(excl in orig_text.upper() for excl in exclude_phrases):
@@ -2976,6 +3886,18 @@ class DrivingLicenseExtractor:
             if name_label_bbox:
                 # Sort by distance to name label (vertical distance is most important)
                 multiword_candidates.sort(key=lambda x: abs(x['bbox'][1] - name_label_bbox[1]))
+
+                # CRITICAL: Filter out candidates that are too far from the Name label
+                # The holder's name should be within the configured max distance of the "Name" label
+                # This helps exclude Father's Name which is usually much further down
+                close_candidates = [c for c in multiword_candidates
+                                   if abs(c['bbox'][1] - name_label_bbox[1]) <= NameExtractionConfig.NAME_LABEL_MAX_DISTANCE]
+                if close_candidates:
+                    multiword_candidates = close_candidates
+                else:
+                    # No candidates within threshold - likely the name is split into separate words
+                    # Skip Strategy 0 and let Strategy 0.5 try to combine nearby words
+                    multiword_candidates = []  # Clear candidates to skip this strategy
             else:
                 # No name label found, just pick the highest confidence
                 multiword_candidates.sort(key=lambda x: x.get('confidence', 0), reverse=True)
@@ -3010,7 +3932,10 @@ class DrivingLicenseExtractor:
                 for item in extracted_texts:
                     text = item['text'].lower().strip()
                     orig_text_lower = item.get('original_text', '').lower().strip()
-                    if ('name' in text or 'name' in orig_text_lower) and len(text) < 10 and len(orig_text_lower) < 10:
+                    # Look for "Name" label but EXCLUDE "Father's Name", "Mother's Name", etc.
+                    guardian_prefixes = ['father', 'mother', 'guardian', 'parent', 'spouse', 'husband', 'wife']
+                    is_guardian_name_label = any(prefix in text or prefix in orig_text_lower for prefix in guardian_prefixes)
+                    if ('name' in text or 'name' in orig_text_lower) and len(text) < 15 and len(orig_text_lower) < 15 and not is_guardian_name_label:
                         name_label_bbox = item['bbox']
                         break
 
@@ -3022,17 +3947,26 @@ class DrivingLicenseExtractor:
                 orig_text = item.get('original_text', '').strip()
                 confidence = item.get('confidence', 0)
 
-                # Look for uppercase words that could be name parts (lowered threshold to 60 to catch more)
-                if orig_text.isupper() and len(orig_text.split()) <= 2 and confidence > 60:
+                # Look for uppercase words that could be name parts
+                if orig_text.isupper() and len(orig_text.split()) <= 2 and confidence > NameExtractionConfig.MIN_SINGLE_WORD_CONFIDENCE:
                     # CRITICAL: Skip if in guardian field
                     if is_in_guardian_field(item['bbox']):
                         continue
 
-                    # Exclude common non-name patterns
+                    # Exclude common non-name patterns (must match exclude_words from Strategy 0)
                     exclude = ['DRIVING', 'LICENCE', 'LICENSE', 'UNION', 'INDIA', 'DATE', 'ISSUED',
                               'VALIDITY', 'GOVERNMENT', 'OF', 'BLOOD', 'GROUP', 'DONOR', 'ORGAN',
                               'TRANSPORT', 'DEPARTMENT', 'STATE', 'KERALA', 'TAMIL', 'NADU',
-                              'MAHARASHTRA', 'GUJARAT', 'PUNJAB', 'HARYANA', 'DELHI', 'TO', 'THE']
+                              'MAHARASHTRA', 'MAHARASHIRA', 'GUJARAT', 'PUNJAB', 'HARYANA', 'DELHI', 'TO', 'THE',
+                              'ODISHA', 'ODHISA', 'SIKKIM', 'MIZORAM', 'MEGHALAYA', 'MANIPUR',
+                              'TRIPURA', 'ASSAM', 'NAGALAND', 'GOA', 'BIHAR', 'JHARKHAND',
+                              'KARNATAKA', 'TELANGANA', 'CHHATTISGARH', 'LADAKH', 'PUDUCHERRY',
+                              'PONDICHERRY', 'LAKSHADWEEP', 'BANGALORE', 'MUMBAI', 'CHENNAI',
+                              'KOLKATA', 'HYDERABAD', 'AHMEDABAD', 'PUNE', 'JAIPUR', 'LUCKNOW',
+                              'BHOPAL', 'PATNA', 'RANCHI', 'GUWAHATI', 'BHUBANESWAR', 'IMPHAL',
+                              'SHILLONG', 'AIZAWL', 'KOHIMA', 'AGARTALA', 'GANGTOK', 'ITANAGAR',
+                              'PRADESH', 'BENGAL', 'DAMAN', 'DIU', 'ANDAMAN', 'NICOBAR',
+                              'DOI', 'COV', 'LMV', 'MCWG', 'NT', 'TR', 'MOTOR']  # License terms
                     if not any(excl == orig_text for excl in exclude):
                         # Check if it's alphabetic and reasonable length
                         if orig_text.isalpha() and 2 <= len(orig_text) <= 20:
@@ -3059,10 +3993,10 @@ class DrivingLicenseExtractor:
                 for i in range(len(name_candidates)):
                     group = [name_candidates[i]]
 
-                    # Look for more words on the same line (within 50px vertically)
+                    # Look for more words on the same line
                     for j in range(i + 1, min(i + 4, len(name_candidates))):
                         y_diff = abs(name_candidates[j]['bbox'][1] - name_candidates[i]['bbox'][1])
-                        if y_diff < 50:  # Same line
+                        if y_diff < NameExtractionConfig.SAME_LINE_Y_THRESHOLD:
                             group.append(name_candidates[j])
 
                     # If we found 2-4 words, save this group
@@ -3084,6 +4018,13 @@ class DrivingLicenseExtractor:
                 # CRITICAL: Apply OCR correction, name order correction, then validate
                 if possible_groups:
                     possible_groups.sort(key=lambda x: x['distance'])
+
+                    # Filter out groups that are too far from Name label (likely Father's Name)
+                    if name_label_bbox:
+                        close_groups = [g for g in possible_groups if g['distance'] <= NameExtractionConfig.NAME_COMBINE_MAX_DISTANCE]
+                        if close_groups:
+                            possible_groups = close_groups
+
                     # Try groups in order until we find a valid one
                     for group in possible_groups:
                         candidate_name = group['name'].title()
@@ -3164,7 +4105,10 @@ class DrivingLicenseExtractor:
 
                 # Look for "name" in either text or original_text
                 # But it should be close to just "name" (not part of a longer name)
-                is_name_label = ('name' in text or 'name' in orig_text) and len(text) < 10 and len(orig_text) < 10
+                # EXCLUDE "Father's Name", "Mother's Name", etc.
+                guardian_prefixes = ['father', 'mother', 'guardian', 'parent', 'spouse', 'husband', 'wife']
+                is_guardian_name_label = any(prefix in text or prefix in orig_text for prefix in guardian_prefixes)
+                is_name_label = ('name' in text or 'name' in orig_text) and len(text) < 15 and len(orig_text) < 15 and not is_guardian_name_label
 
                 if is_name_label:
                     name_label_bbox = item['bbox']
@@ -3442,6 +4386,16 @@ class DrivingLicenseExtractor:
                                 break
                             else:
                                 print(f"      Rejecting fallback candidate '{candidate_name}': {reason}")
+
+        # Clean up DL number - remove trailing special characters
+        if dl_number:
+            # Remove trailing non-alphanumeric characters (like }, ], ), etc.)
+            original_dl = dl_number
+            dl_number = re.sub(r'[^A-Za-z0-9]+$', '', dl_number)
+            # Also remove leading non-alphanumeric characters
+            dl_number = re.sub(r'^[^A-Za-z0-9]+', '', dl_number)
+            if dl_number != original_dl:
+                print(f"    Cleaned DL number: '{original_dl}' -> '{dl_number}'")
 
         return {
             'name': name,

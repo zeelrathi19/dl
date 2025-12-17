@@ -61,3 +61,26 @@ class ProcessingConfig:
     SUPPORTED_EXTENSIONS: set = {'.jpg', '.jpeg', '.png', '.bmp', '.tiff', '.tif'}
     MAX_WORKERS: int = 4
     TIMEOUT_SECONDS: int = 300  # 5 minutes per image
+
+
+# Name Extraction Configuration
+class NameExtractionConfig:
+    """Configuration for name extraction from driving licenses"""
+
+    # Distance thresholds (in pixels) for name label proximity
+    # These values work with upscaled images (typically 3x)
+    NAME_LABEL_MAX_DISTANCE: int = 150  # Max distance from "Name" label for multi-word names
+    NAME_COMBINE_MAX_DISTANCE: int = 120  # Max distance for combining split name parts
+
+    # Confidence thresholds
+    MIN_NAME_CONFIDENCE: int = 50  # Minimum OCR confidence for name candidates
+    MIN_SINGLE_WORD_CONFIDENCE: int = 60  # Minimum confidence for single-word name parts
+
+    # Name validation
+    MIN_NAME_LENGTH: int = 4  # Minimum total characters for a valid name
+    MIN_SINGLE_WORD_NAME_LENGTH: int = 5  # Minimum chars for single-word names
+    MIN_ALPHABETIC_RATIO: float = 0.85  # Minimum ratio of alphabetic chars (excluding spaces)
+    MAX_CONSECUTIVE_CONSONANTS: int = 5  # Max consecutive consonants allowed
+
+    # Spatial grouping
+    SAME_LINE_Y_THRESHOLD: int = 50  # Max vertical distance to consider words on same line
