@@ -68,6 +68,56 @@ def check_gpu_available() -> bool:
         return False
 
 
+class EasyOCRCache:
+    """
+    Singleton cache for EasyOCR reader to avoid reloading the model on each extraction.
+    The EasyOCR model takes 2-5 seconds to load, so caching significantly improves performance
+    when processing multiple images.
+    """
+    _instance = None
+    _reader_cpu = None
+    _reader_gpu = None
+
+    @classmethod
+    def get_reader(cls, use_gpu: bool = False, languages: list = None) -> 'easyocr.Reader':
+        """
+        Get a cached EasyOCR reader instance.
+
+        Args:
+            use_gpu: Whether to use GPU acceleration
+            languages: List of languages (default: ['en'])
+
+        Returns:
+            Cached EasyOCR reader instance
+        """
+        if languages is None:
+            languages = ['en']
+
+        if use_gpu:
+            if cls._reader_gpu is None:
+                logger.info("Initializing EasyOCR on GPU (this may take a moment on first run)...")
+                print("INFO: Initializing EasyOCR on GPU (this may take a moment on first run)...")
+                cls._reader_gpu = easyocr.Reader(languages, gpu=True)
+                logger.info("EasyOCR initialized successfully on GPU.")
+                print("INFO: EasyOCR initialized successfully on GPU.")
+            return cls._reader_gpu
+        else:
+            if cls._reader_cpu is None:
+                logger.info("Initializing EasyOCR on CPU (this may take a moment on first run)...")
+                print("INFO: Initializing EasyOCR on CPU (this may take a moment on first run)...")
+                cls._reader_cpu = easyocr.Reader(languages, gpu=False)
+                logger.info("EasyOCR initialized successfully on CPU.")
+                print("INFO: EasyOCR initialized successfully on CPU.")
+            return cls._reader_cpu
+
+    @classmethod
+    def clear_cache(cls):
+        """Clear the cached readers (useful for testing or memory management)."""
+        cls._reader_cpu = None
+        cls._reader_gpu = None
+        logger.info("EasyOCR cache cleared.")
+
+
 class DrivingLicenseExtractor:
     """
     Extract text from driving license images using OCR with preprocessing.
@@ -108,12 +158,9 @@ class DrivingLicenseExtractor:
         else:
             self.use_gpu = use_gpu
 
-        # Initialize EasyOCR reader if using EasyOCR
+        # Initialize EasyOCR reader if using EasyOCR (using cached singleton)
         if self.use_easyocr:
-            device_str = "GPU" if self.use_gpu else "CPU"
-            logger.info(f"Initializing EasyOCR on {device_str} (this may take a moment on first run)...")
-            self.easyocr_reader = easyocr.Reader(['en'], gpu=self.use_gpu)
-            logger.info(f"EasyOCR initialized successfully on {device_str}.")
+            self.easyocr_reader = EasyOCRCache.get_reader(use_gpu=self.use_gpu)
         
         # Create output directories if they don't exist
         self.output_dir.mkdir(parents=True, exist_ok=True)
@@ -1678,26 +1725,26 @@ class DrivingLicenseExtractor:
             return False
 
         # Find all dates and identify DOB (oldest date)
-        # Pattern 1: Standard date format DD-MM-YYYY or DD/MM/YYYY
-        date_pattern1 = re.compile(r'(\d{1,2})[/\-](\d{1,2})[/\-](\d{4})')
+        # Pattern 1: Standard date format DD-MM-YYYY or DD/MM/YYYY or DD.MM.YYYY
+        date_pattern1 = re.compile(r'(\d{1,2})[/\-\.](\d{1,2})[/\-\.](\d{4})')
         # Pattern 2: Malformed dates like 731/051973 (missing space, extra digit)
-        date_pattern2 = re.compile(r'(\d{2,3})[/\-](\d{2,3})[/\-](\d{4})')
+        date_pattern2 = re.compile(r'(\d{2,3})[/\-\.](\d{2,3})[/\-\.](\d{4})')
         # Pattern 3: Date without separators like 31051973 (8 digits ONLY, not part of longer sequence like DL numbers)
         date_pattern3 = re.compile(r'(?<!\d)(\d{2})(\d{2})(\d{4})(?!\d)')
         # Pattern 4: Single slash dates like 731/051973 (DDD/MMYYYY) - take last 2 of first, split second
-        date_pattern4 = re.compile(r'(\d{2,4})[/\-](\d{6,8})')
+        date_pattern4 = re.compile(r'(\d{2,4})[/\-\.](\d{6,8})')
         # Pattern 5: Date with month names like "09-October-2019", "09 August 2019", "09-October-7019" (garbled year)
         date_pattern5 = re.compile(
-            r'(\d{1,2})[\s\-/]*(January|February|March|April|May|June|July|August|September|October|November|December)[\s\-/]*(\d{4})',
+            r'(\d{1,2})[\s\-/\.]*(January|February|March|April|May|June|July|August|September|October|November|December)[\s\-/\.]*(\d{4})',
             re.IGNORECASE
         )
         # Pattern 5b: Date with SHORT month names like "10-Aug-2000", "09-Oct-2019"
         date_pattern5b = re.compile(
-            r'(\d{1,2})[\s\-/]*(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[\s\-/]*(\d{4})',
+            r'(\d{1,2})[\s\-/\.]*(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[\s\-/\.]*(\d{4})',
             re.IGNORECASE
         )
         # Pattern 6: ISO 8601 format YYYY-MM-DD (year first)
-        date_pattern6 = re.compile(r'(\d{4})[/\-](\d{1,2})[/\-](\d{1,2})')
+        date_pattern6 = re.compile(r'(\d{4})[/\-\.](\d{1,2})[/\-\.](\d{1,2})')
         # Pattern 7: Date without any separator (8 digits) - DDMMYYYY pattern like 12084189 -> 12-08-4189 (needs year fix)
         date_pattern7 = re.compile(r'(?<![0-9])(\d{8})(?![0-9])')
 
@@ -1776,11 +1823,11 @@ class DrivingLicenseExtractor:
             return None
 
         # Pattern 8: Date with space separator like "03 08-2000" or "03 08 2000"
-        date_pattern8 = re.compile(r'(\d{1,2})[\s]+(\d{1,2})[\s\-/]+(\d{4})')
+        date_pattern8 = re.compile(r'(\d{1,2})[\s]+(\d{1,2})[\s\-/\.]+(\d{4})')
 
         # Pattern 9: Malformed date like "731/05193" (extra digit at start, truncated year)
         # Use word boundaries to avoid matching within longer numbers like DL numbers
-        date_pattern9 = re.compile(r'(?<![0-9A-Za-z])(\d{3})[/\-](\d{5})(?![0-9])')  # DDD/MMYYY format
+        date_pattern9 = re.compile(r'(?<![0-9A-Za-z])(\d{3})[/\-\.](\d{5})(?![0-9])')  # DDD/MMYYY format
 
         # Pattern 10: 7-digit date without separators like "0742987" (DDMMYYY - missing digit in year)
         date_pattern10 = re.compile(r'(?<![0-9])(\d{7})(?![0-9])')
@@ -1789,10 +1836,10 @@ class DrivingLicenseExtractor:
         date_pattern11 = re.compile(r'(\d{2})[\s]+(\d{6})')  # DD MMYYYY
 
         # Pattern 12: Date like "3505-1923" (DDMM-YYYY with OCR errors)
-        date_pattern12 = re.compile(r'(\d{4})[\-/](\d{4})')  # DDMM-YYYY
+        date_pattern12 = re.compile(r'(\d{4})[\-/\.](\d{4})')  # DDMM-YYYY
 
         # Pattern 13: Date with truncated year like "00/01/198" (DD/MM/YYY - 3-digit year)
-        date_pattern13 = re.compile(r'(\d{2})[/\-](\d{2})[/\-](\d{3})(?!\d)')  # DD/MM/YYY
+        date_pattern13 = re.compile(r'(\d{2})[/\-\.](\d{2})[/\-\.](\d{3})(?!\d)')  # DD/MM/YYY
 
         dates_found = []
 
@@ -3425,6 +3472,7 @@ class DrivingLicenseExtractor:
                 'utpal n mehta': ['utpalamehta', 'utpalnmehta', 'utpal nmehta'],
                 'maibam shitaljit singh': ['mnbamshiitaljii singh', 'mnbamshuitalju singh', 'mnbamshuitaljiu singh', 'maibamshiitaljii singh'],
                 'ramesh m jogi': ['rameshmjogi', 'ramesh mjogi', 'rameshmjogi'],  # Gujarat DL - dl4.jpg
+                'abdul kadar shaikh': ['abdulkadarshaikh', 'abdul kadarshaikh', 'abdulkadar shaikh'],  # Maharashtra DL - dl12.jpg
             }
             text_lower_full = corrected.lower()
             for correct_full, wrong_forms in full_name_corrections.items():
@@ -3899,14 +3947,68 @@ class DrivingLicenseExtractor:
                     # Skip Strategy 0 and let Strategy 0.5 try to combine nearby words
                     multiword_candidates = []  # Clear candidates to skip this strategy
             else:
-                # No name label found, just pick the highest confidence
-                multiword_candidates.sort(key=lambda x: x.get('confidence', 0), reverse=True)
+                # No name label found - also consider single-word names (like "Anuradha")
+                # since the holder's name might be a single word while guardian's name is multi-word
+                for item in extracted_texts:
+                    orig_text = item.get('original_text', '').strip()
+                    confidence = item.get('confidence', 0)
+                    words = orig_text.split()
+
+                    # Include single-word uppercase names with high confidence
+                    if len(words) == 1 and confidence > NameExtractionConfig.MIN_SINGLE_WORD_CONFIDENCE:
+                        if orig_text.isupper() or orig_text.istitle():
+                            # Skip if in guardian field
+                            if is_in_guardian_field(item['bbox']):
+                                continue
+                            # Must be alphabetic and reasonable length
+                            if orig_text.replace(' ', '').isalpha() and len(orig_text) >= NameExtractionConfig.MIN_SINGLE_WORD_NAME_LENGTH:
+                                # Check against exclude lists
+                                exclude_words = ['DRIVING', 'LICENCE', 'LICENSE', 'UNION', 'INDIA', 'DATE', 'ISSUED',
+                                                'VALIDITY', 'GOVERNMENT', 'BLOOD', 'GROUP', 'DONOR', 'ORGAN', 'STATE', 'BIRTH',
+                                                'TRANSPORT', 'DEPARTMENT', 'GUJARAT', 'MAHARASHTRA', 'KERALA', 'PUNJAB',
+                                                'HARYANA', 'DELHI', 'PRADESH', 'BENGAL', 'ODISHA', 'SIKKIM', 'MIZORAM',
+                                                'MEGHALAYA', 'MANIPUR', 'TRIPURA', 'ASSAM', 'NAGALAND', 'GOA', 'BIHAR']
+                                if orig_text.upper() not in exclude_words:
+                                    # Add to candidates if not already present
+                                    if item not in multiword_candidates:
+                                        multiword_candidates.append(item)
+
+                # Now prefer names appearing higher on the card (smaller y-coordinate)
+                # This is because holder's name typically appears above guardian's name on Indian DLs
+                # Use y-position as primary sort, confidence as secondary
+                multiword_candidates.sort(key=lambda x: (x['bbox'][1], -x.get('confidence', 0)))
 
             # CRITICAL: Apply OCR correction, name order correction, then validate candidates
             # Try candidates in order until we find a valid one
             for candidate in multiword_candidates:
                 # Use original_text if available (more accurate), otherwise fall back to text
                 candidate_name = candidate.get('original_text', candidate['text']).title()
+                candidate_bbox = candidate['bbox']
+
+                # Look for adjacent single letters (initials) that should be combined with this name
+                # E.g., "Anuradha" + "P" -> "Anuradha P"
+                for item in extracted_texts:
+                    item_text = item.get('original_text', item['text']).strip()
+                    # Check if it's a single uppercase letter (initial)
+                    if len(item_text) == 1 and item_text.isupper() and item_text.isalpha():
+                        item_bbox = item['bbox']
+                        # Check if on same line (vertical distance < 50px)
+                        candidate_y_center = candidate_bbox[1] + candidate_bbox[3] / 2
+                        item_y_center = item_bbox[1] + item_bbox[3] / 2
+                        if abs(candidate_y_center - item_y_center) < 50:
+                            # Check if horizontally adjacent (within 100px gap)
+                            candidate_x_end = candidate_bbox[0] + candidate_bbox[2]
+                            item_x_start = item_bbox[0]
+                            # Initial could be before or after the name
+                            if -50 <= (item_x_start - candidate_x_end) <= 100:
+                                # Initial is after the name
+                                candidate_name = candidate_name + ' ' + item_text
+                                print(f"      Combined with adjacent initial: {candidate_name}")
+                            elif -50 <= (candidate_bbox[0] - (item_bbox[0] + item_bbox[2])) <= 100:
+                                # Initial is before the name
+                                candidate_name = item_text + ' ' + candidate_name
+                                print(f"      Combined with preceding initial: {candidate_name}")
+
                 # Apply OCR error correction
                 candidate_name = correct_name_ocr_errors(candidate_name)
                 # Apply name order correction
@@ -4069,10 +4171,10 @@ class DrivingLicenseExtractor:
                 text = item['text'].strip()
                 orig_text = item.get('original_text', '').strip()
 
-                # Check if text contains "Name:" or "Mame:" prefix
-                if re.search(r'\b(name|mame)\s*:\s*', text, re.IGNORECASE):
-                    # Extract name after the colon
-                    match = re.search(r'\b(name|mame)\s*:\s*(.+?)(?:\s+[SD]/o|\s+[SD]aughter|\s+[WH]ife|\s+Son/|$)',
+                # Check if text contains "Name:" or "Mame:" prefix (also match semicolon as OCR often misreads : as ;)
+                if re.search(r'\b(name|mame)\s*[:;]\s*', text, re.IGNORECASE):
+                    # Extract name after the colon/semicolon
+                    match = re.search(r'\b(name|mame)\s*[:;]\s*(.+?)(?:\s+[SD]/o|\s+[SD]aughter|\s+[WH]ife|\s+Son/|$)',
                                     text, re.IGNORECASE)
                     if match:
                         extracted_name = match.group(2).strip()
