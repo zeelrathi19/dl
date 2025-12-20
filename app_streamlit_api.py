@@ -99,10 +99,17 @@ def save_to_csv(filename: str, name: str, dob: str, dl_number: str, processing_t
             ])
 
 
-def extract_from_api(uploaded_file) -> dict:
+def extract_from_api(uploaded_file, filename: str = None) -> dict:
     """Send image to API for extraction"""
+    # Determine filename - camera input uses a generated name
+    if filename is None:
+        filename = getattr(uploaded_file, 'name', f"camera_{datetime.now().strftime('%Y%m%d_%H%M%S')}.jpg")
+
+    # Determine content type
+    content_type = getattr(uploaded_file, 'type', 'image/jpeg')
+
     files = {
-        "file": (uploaded_file.name, uploaded_file.getvalue(), uploaded_file.type)
+        "file": (filename, uploaded_file.getvalue(), content_type)
     }
 
     response = requests.post(
@@ -134,23 +141,47 @@ def main():
 
     st.markdown("---")
 
-    # File uploader
-    uploaded_file = st.file_uploader(
-        "Choose a driving license image",
-        type=['png', 'jpg', 'jpeg', 'bmp', 'tiff', 'tif'],
-        help="Supported formats: PNG, JPG, JPEG, BMP, TIFF"
+    # Input method selection
+    input_method = st.radio(
+        "Choose input method:",
+        ["📁 Upload File", "📷 Camera"],
+        horizontal=True
     )
 
+    uploaded_file = None
+    camera_image = None
+
+    if input_method == "📁 Upload File":
+        # File uploader
+        uploaded_file = st.file_uploader(
+            "Choose a driving license image",
+            type=['png', 'jpg', 'jpeg', 'bmp', 'tiff', 'tif'],
+            help="Supported formats: PNG, JPG, JPEG, BMP, TIFF"
+        )
+    else:
+        # Camera input
+        camera_image = st.camera_input(
+            "Take a photo of the driving license",
+            help="Position the driving license clearly in the frame"
+        )
+        if camera_image:
+            uploaded_file = camera_image  # Use same variable for processing
+
     if uploaded_file is not None:
+        # Determine display filename for camera vs upload
+        display_filename = getattr(uploaded_file, 'name', None)
+        if display_filename is None or input_method == "📷 Camera":
+            display_filename = f"camera_{datetime.now().strftime('%Y%m%d_%H%M%S')}.jpg"
+
         col1, col2 = st.columns([1, 1])
 
         with col1:
-            st.subheader("📸 Uploaded Image")
+            st.subheader("📸 Captured Image" if input_method == "📷 Camera" else "📸 Uploaded Image")
             image = Image.open(uploaded_file)
-            st.image(image, width="stretch")
+            st.image(image, use_container_width=True)
 
             file_size_kb = uploaded_file.size / 1024
-            st.caption(f"📄 {uploaded_file.name} ({file_size_kb:.1f} KB)")
+            st.caption(f"📄 {display_filename} ({file_size_kb:.1f} KB)")
 
         with col2:
             st.subheader("📋 Extraction Results")
@@ -177,7 +208,7 @@ def main():
                             request_id = result.get("request_id", "N/A")
                             worker_id = result.get("worker_id", "N/A")
                             save_to_csv(
-                                filename=uploaded_file.name,
+                                filename=display_filename,
                                 name=name,
                                 dob=dob,
                                 dl_number=dl_number,
