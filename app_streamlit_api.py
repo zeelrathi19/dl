@@ -23,7 +23,7 @@ API_URL = os.getenv("API_URL", "http://localhost:8000")
 
 # Page configuration
 st.set_page_config(
-    page_title="Driving License OCR",
+    page_title="Document OCR - DL & RC",
     page_icon="🪪",
     layout="centered",
     initial_sidebar_state="collapsed"
@@ -73,8 +73,8 @@ def check_api_health():
     return False
 
 
-def save_to_csv(filename: str, name: str, dob: str, dl_number: str, processing_time: float, request_id: str, worker_id: str):
-    """Save extraction result to CSV file"""
+def save_to_csv(filename: str, doc_type: str, extracted_fields: dict, processing_time: float, request_id: str, worker_id: str):
+    """Save extraction result to CSV file (supports both DL and RC)"""
     with CSV_LOCK:
         file_exists = os.path.exists(CSV_FILE)
 
@@ -83,23 +83,53 @@ def save_to_csv(filename: str, name: str, dob: str, dl_number: str, processing_t
 
             # Write header if file is new
             if not file_exists:
-                writer.writerow(['Timestamp', 'Request_ID', 'Worker_ID', 'Filename', 'Name', 'DOB', 'DL_Number', 'Processing_Time_Sec'])
+                writer.writerow([
+                    'Timestamp', 'Request_ID', 'Worker_ID', 'Doc_Type', 'Filename',
+                    'Name/Owner', 'DOB', 'DL_Number', 'Reg_Number', 'Date_of_Reg',
+                    'Chassis_Number', 'Engine_Number', 'Vehicle_Class', 'Fuel_Type',
+                    'Processing_Time_Sec'
+                ])
 
             # Write data row
             timestamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-            writer.writerow([
-                timestamp,
-                request_id or 'N/A',
-                worker_id or 'N/A',
-                filename,
-                name or 'Not found',
-                dob or 'Not found',
-                dl_number or 'Not found',
-                f"{processing_time:.2f}"
-            ])
+
+            # Extract fields based on document type
+            if doc_type == 'DL':
+                row = [
+                    timestamp,
+                    request_id or 'N/A',
+                    worker_id or 'N/A',
+                    doc_type,
+                    filename,
+                    extracted_fields.get('name', 'Not found'),
+                    extracted_fields.get('dob', 'Not found'),
+                    extracted_fields.get('driving_license_number', 'Not found'),
+                    '', '', '', '', '', '',  # RC fields empty
+                    f"{processing_time:.2f}"
+                ]
+            else:  # RC
+                row = [
+                    timestamp,
+                    request_id or 'N/A',
+                    worker_id or 'N/A',
+                    doc_type,
+                    filename,
+                    extracted_fields.get('owner_name', 'Not found'),
+                    '',  # DOB not in RC
+                    '',  # DL Number not in RC
+                    extracted_fields.get('registration_number', 'Not found'),
+                    extracted_fields.get('date_of_registration', 'Not found'),
+                    extracted_fields.get('chassis_number', 'Not found'),
+                    extracted_fields.get('engine_motor_number', 'Not found'),
+                    extracted_fields.get('vehicle_class', 'Not found'),
+                    extracted_fields.get('fuel_type', 'Not found'),
+                    f"{processing_time:.2f}"
+                ]
+
+            writer.writerow(row)
 
 
-def extract_from_api(uploaded_file, filename: str = None) -> dict:
+def extract_from_api(uploaded_file, doc_type: str = 'DL', filename: str = None) -> dict:
     """Send image to API for extraction"""
     # Determine filename - camera input uses a generated name
     if filename is None:
@@ -112,9 +142,15 @@ def extract_from_api(uploaded_file, filename: str = None) -> dict:
         "file": (filename, uploaded_file.getvalue(), content_type)
     }
 
+    # Add document type as query parameter
+    params = {
+        "doc_type": doc_type
+    }
+
     response = requests.post(
         f"{API_URL}/extract",
         files=files,
+        params=params,
         timeout=120  # OCR can take time
     )
 
@@ -126,8 +162,8 @@ def extract_from_api(uploaded_file, filename: str = None) -> dict:
 
 def main():
     # Title
-    st.title("🪪 Driving License OCR")
-    st.markdown("<p style='text-align: center; color: #666;'>Upload a driving license to extract information</p>", unsafe_allow_html=True)
+    st.title("🪪 Document OCR Extractor")
+    st.markdown("<p style='text-align: center; color: #666;'>Extract information from Driving License or Registration Certificate</p>", unsafe_allow_html=True)
 
     # API Status indicator
     api_online = check_api_health()
@@ -138,6 +174,17 @@ def main():
     if not api_online:
         st.error("⚠️ Backend API is not available. Please start the API server:\n\n```bash\npython api.py\n```")
         return
+
+    st.markdown("---")
+
+    # Document type selector
+    st.markdown("### 📄 Select Document Type")
+    doc_type_display = st.radio(
+        "Choose document type:",
+        options=["Driving License (DL)", "Registration Certificate (RC)"],
+        horizontal=True
+    )
+    doc_type = 'DL' if 'DL' in doc_type_display else 'RC'
 
     st.markdown("---")
 
@@ -153,16 +200,18 @@ def main():
 
     if input_method == "📁 Upload File":
         # File uploader
+        doc_label = "driving license" if doc_type == 'DL' else "registration certificate"
         uploaded_file = st.file_uploader(
-            "Choose a driving license image",
+            f"Choose a {doc_label} image",
             type=['png', 'jpg', 'jpeg', 'bmp', 'tiff', 'tif'],
             help="Supported formats: PNG, JPG, JPEG, BMP, TIFF"
         )
     else:
         # Camera input
+        doc_label = "driving license" if doc_type == 'DL' else "registration certificate"
         camera_image = st.camera_input(
-            "Take a photo of the driving license",
-            help="Position the driving license clearly in the frame"
+            f"Take a photo of the {doc_label}",
+            help=f"Position the {doc_label} clearly in the frame"
         )
         if camera_image:
             uploaded_file = camera_image  # Use same variable for processing
@@ -192,52 +241,153 @@ def main():
                         # Reset file pointer
                         uploaded_file.seek(0)
 
-                        # Call API
-                        result = extract_from_api(uploaded_file)
+                        # Call API with document type
+                        result = extract_from_api(uploaded_file, doc_type=doc_type)
 
                         if result.get("success"):
                             st.success("✅ Extraction Complete!")
 
-                            # Display results
-                            name = result.get("name", "Not found")
-                            dob = result.get("dob", "Not found")
-                            dl_number = result.get("driving_license_number", "Not found")
+                            # Extract processing metadata
                             processing_time = result.get("processing_time", 0.0)
-
-                            # Save to CSV
                             request_id = result.get("request_id", "N/A")
                             worker_id = result.get("worker_id", "N/A")
+
+                            # Get extracted fields
+                            extracted_fields = {}
+                            if doc_type == 'DL':
+                                extracted_fields = {
+                                    'name': result.get("name", "Not found"),
+                                    'dob': result.get("dob", "Not found"),
+                                    'driving_license_number': result.get("driving_license_number", "Not found")
+                                }
+                            else:  # RC
+                                extracted_fields = {
+                                    'registration_number': result.get("registration_number", "Not found"),
+                                    'date_of_registration': result.get("date_of_registration", "Not found"),
+                                    'registration_validity': result.get("registration_validity", "Not found"),
+                                    'chassis_number': result.get("chassis_number", "Not found"),
+                                    'engine_motor_number': result.get("engine_motor_number", "Not found"),
+                                    'owner_name': result.get("owner_name", "Not found"),
+                                    'guardian_name': result.get("guardian_name", "Not found"),
+                                    'address': result.get("address", "Not found"),
+                                    'vehicle_class': result.get("vehicle_class", "Not found"),
+                                    'fuel_type': result.get("fuel_type", "Not found")
+                                }
+
+                            # Save to CSV
                             save_to_csv(
                                 filename=display_filename,
-                                name=name,
-                                dob=dob,
-                                dl_number=dl_number,
+                                doc_type=doc_type,
+                                extracted_fields=extracted_fields,
                                 processing_time=processing_time,
                                 request_id=request_id,
                                 worker_id=worker_id
                             )
                             st.caption(f"📁 Result saved to {CSV_FILE}")
 
-                            st.markdown(f"""
-                            <div class="result-box">
-                                <div class="result-label">👤 Name</div>
-                                <div class="result-value">{name or 'Not found'}</div>
-                            </div>
-                            """, unsafe_allow_html=True)
+                            # Display results based on document type
+                            if doc_type == 'DL':
+                                # DL Fields: Name, DOB, DL Number
+                                st.markdown(f"""
+                                <div class="result-box">
+                                    <div class="result-label">👤 Name</div>
+                                    <div class="result-value">{extracted_fields.get('name', 'Not found')}</div>
+                                </div>
+                                """, unsafe_allow_html=True)
 
-                            st.markdown(f"""
-                            <div class="result-box">
-                                <div class="result-label">🎂 Date of Birth</div>
-                                <div class="result-value">{dob or 'Not found'}</div>
-                            </div>
-                            """, unsafe_allow_html=True)
+                                st.markdown(f"""
+                                <div class="result-box">
+                                    <div class="result-label">🎂 Date of Birth</div>
+                                    <div class="result-value">{extracted_fields.get('dob', 'Not found')}</div>
+                                </div>
+                                """, unsafe_allow_html=True)
 
-                            st.markdown(f"""
-                            <div class="result-box">
-                                <div class="result-label">🆔 DL Number</div>
-                                <div class="result-value">{dl_number or 'Not found'}</div>
-                            </div>
-                            """, unsafe_allow_html=True)
+                                st.markdown(f"""
+                                <div class="result-box">
+                                    <div class="result-label">🆔 DL Number</div>
+                                    <div class="result-value">{extracted_fields.get('driving_license_number', 'Not found')}</div>
+                                </div>
+                                """, unsafe_allow_html=True)
+
+                            else:  # RC
+                                # Section 1: Vehicle Information
+                                st.markdown("#### 🚗 Vehicle Information")
+
+                                st.markdown(f"""
+                                <div class="result-box">
+                                    <div class="result-label">🆔 Registration Number</div>
+                                    <div class="result-value">{extracted_fields.get('registration_number', 'Not found')}</div>
+                                </div>
+                                """, unsafe_allow_html=True)
+
+                                st.markdown(f"""
+                                <div class="result-box">
+                                    <div class="result-label">📅 Date of Registration</div>
+                                    <div class="result-value">{extracted_fields.get('date_of_registration', 'Not found')}</div>
+                                </div>
+                                """, unsafe_allow_html=True)
+
+                                st.markdown(f"""
+                                <div class="result-box">
+                                    <div class="result-label">⏰ Registration Validity</div>
+                                    <div class="result-value">{extracted_fields.get('registration_validity', 'Not found')}</div>
+                                </div>
+                                """, unsafe_allow_html=True)
+
+                                st.markdown(f"""
+                                <div class="result-box">
+                                    <div class="result-label">🔧 Chassis Number</div>
+                                    <div class="result-value">{extracted_fields.get('chassis_number', 'Not found')}</div>
+                                </div>
+                                """, unsafe_allow_html=True)
+
+                                st.markdown(f"""
+                                <div class="result-box">
+                                    <div class="result-label">⚙️ Engine/Motor Number</div>
+                                    <div class="result-value">{extracted_fields.get('engine_motor_number', 'Not found')}</div>
+                                </div>
+                                """, unsafe_allow_html=True)
+
+                                # Section 2: Owner Information
+                                st.markdown("#### 👤 Owner Information")
+
+                                st.markdown(f"""
+                                <div class="result-box">
+                                    <div class="result-label">👤 Owner Name</div>
+                                    <div class="result-value">{extracted_fields.get('owner_name', 'Not found')}</div>
+                                </div>
+                                """, unsafe_allow_html=True)
+
+                                st.markdown(f"""
+                                <div class="result-box">
+                                    <div class="result-label">👨‍👦 Son/Daughter/Wife of</div>
+                                    <div class="result-value">{extracted_fields.get('guardian_name', 'Not found')}</div>
+                                </div>
+                                """, unsafe_allow_html=True)
+
+                                st.markdown(f"""
+                                <div class="result-box">
+                                    <div class="result-label">🏠 Address</div>
+                                    <div class="result-value">{extracted_fields.get('address', 'Not found')}</div>
+                                </div>
+                                """, unsafe_allow_html=True)
+
+                                # Section 3: Vehicle Details
+                                st.markdown("#### 🚙 Vehicle Details")
+
+                                st.markdown(f"""
+                                <div class="result-box">
+                                    <div class="result-label">🚙 Vehicle Class</div>
+                                    <div class="result-value">{extracted_fields.get('vehicle_class', 'Not found')}</div>
+                                </div>
+                                """, unsafe_allow_html=True)
+
+                                st.markdown(f"""
+                                <div class="result-box">
+                                    <div class="result-label">⛽ Fuel Type</div>
+                                    <div class="result-value">{extracted_fields.get('fuel_type', 'Not found')}</div>
+                                </div>
+                                """, unsafe_allow_html=True)
 
                             # Additional info
                             with st.expander("ℹ️ Additional Information"):
@@ -257,16 +407,32 @@ def main():
                         st.error(f"❌ Error: {str(e)}")
 
     else:
-        st.info("""
-        👆 Upload a driving license image to get started.
+        if doc_type == 'DL':
+            st.info("""
+            👆 Upload a driving license image to get started.
 
-        **Supported formats:** PNG, JPG, JPEG, BMP, TIFF
+            **Supported formats:** PNG, JPG, JPEG, BMP, TIFF
 
-        **What this app does:**
-        - Sends image to backend API for OCR processing
-        - Extracts Name, Date of Birth, and DL Number
-        - Works with various Indian driving license formats
-        """)
+            **What this app does:**
+            - Sends image to backend API for OCR processing
+            - Extracts Name, Date of Birth, and DL Number
+            - Works with various Indian driving license formats
+            """)
+        else:  # RC
+            st.info("""
+            👆 Upload a registration certificate image to get started.
+
+            **Supported formats:** PNG, JPG, JPEG, BMP, TIFF
+
+            **What this app does:**
+            - Sends image to backend API for OCR processing
+            - Extracts 10 fields from RC:
+              - Registration Number, Dates (Registration & Validity)
+              - Chassis & Engine Numbers
+              - Owner Name, Guardian Name, Address
+              - Vehicle Class, Fuel Type
+            - Works with smart card and paper RC formats
+            """)
 
     # Footer
     st.markdown("---")

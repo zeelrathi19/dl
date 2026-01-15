@@ -15,8 +15,15 @@ from typing import Optional
 from queue import Queue
 import threading
 
-# Import DrivingLicenseExtractor from modular structure
+# Import extractors from modular structure
 from src.core.extractor import DrivingLicenseExtractor
+# RC extractor will be imported when available
+try:
+    from src.core.rc_extractor import RCExtractor
+    RC_EXTRACTOR_AVAILABLE = True
+except ImportError:
+    RC_EXTRACTOR_AVAILABLE = False
+    print("INFO: RC extractor not yet available. Only DL extraction supported.")
 
 
 # Setup logging - Separate log files for Streamlit and Extractor
@@ -162,20 +169,25 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 
-def get_extractor_pool():
+def get_extractor_pool(doc_type='DL'):
     """
     Get or create the extractor pool using session state singleton pattern.
-    This ensures the pool is created only ONCE per Streamlit session,
+    This ensures the pool is created only ONCE per Streamlit session per document type,
     preventing recreation on every script rerun.
 
     Pool size is configurable via environment variable EXTRACTOR_POOL_SIZE.
     Default: 3 extractors (supports 3 concurrent users)
 
+    Args:
+        doc_type: Document type ('DL' for Driving License, 'RC' for Registration Certificate)
+
     Returns:
         Queue: Thread-safe queue containing initialized extractors
     """
-    # Use session state to store pool - survives Streamlit reruns
-    if 'extractor_pool' not in st.session_state:
+    # Use session state to store pool - separate pool for each document type
+    pool_key = f'extractor_pool_{doc_type}'
+
+    if pool_key not in st.session_state:
         pool_size = int(os.getenv('EXTRACTOR_POOL_SIZE', '3'))
 
         print(f"\n{'='*60}")

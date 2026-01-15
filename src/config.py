@@ -84,3 +84,80 @@ class NameExtractionConfig:
 
     # Spatial grouping
     SAME_LINE_Y_THRESHOLD: int = 50  # Max vertical distance to consider words on same line
+
+
+# RC Extraction Configuration
+class RCExtractionConfig:
+    """Configuration for RC (Registration Certificate) extraction"""
+
+    # Valid state codes (35 Indian states/UTs)
+    VALID_STATE_CODES: set = {
+        'AN', 'AP', 'AR', 'AS', 'BR', 'CH', 'CG', 'DD', 'DL', 'DN', 'GA',
+        'GJ', 'HP', 'HR', 'JH', 'JK', 'KA', 'KL', 'LA', 'LD', 'MH', 'ML',
+        'MN', 'MP', 'MZ', 'NL', 'OD', 'OR', 'PB', 'PY', 'RJ', 'SK', 'TN',
+        'TR', 'TS', 'UK', 'UP', 'WB'
+    }
+
+    # Registration number validation
+    MIN_REGN_NUMBER_LENGTH: int = 8
+    MAX_REGN_NUMBER_LENGTH: int = 12
+    REGN_NO_LABEL_DISTANCE: int = 200  # pixels (upscaled image)
+
+    # Owner name extraction
+    OWNER_NAME_LABEL_DISTANCE: int = 150
+    MIN_OWNER_NAME_LENGTH: int = 3
+    MAX_OWNER_NAME_LENGTH: int = 100
+    MIN_NAME_CONFIDENCE: int = 50
+    NAME_COMBINE_MAX_DISTANCE: int = 120
+    MIN_ALPHABETIC_RATIO: float = 0.85
+
+    # Vehicle field extraction
+    VEHICLE_FIELD_LABEL_DISTANCE: int = 100
+
+    # Chassis/Engine number
+    CHASSIS_NUMBER_LENGTH_RANGE: tuple = (10, 20)  # Min/max characters
+    ENGINE_NUMBER_LENGTH_RANGE: tuple = (8, 25)
+
+    # Common vehicle makes
+    COMMON_VEHICLE_MAKES: set = {
+        'MARUTI', 'SUZUKI', 'MARUTI SUZUKI', 'HYUNDAI', 'TATA', 'MAHINDRA',
+        'HONDA', 'TOYOTA', 'FORD', 'CHEVROLET', 'VOLKSWAGEN', 'RENAULT',
+        'NISSAN', 'SKODA', 'KIA', 'MG', 'JEEP', 'FIAT', 'DATSUN',
+        'BAJAJ', 'TVS', 'HERO', 'ROYAL ENFIELD', 'YAMAHA', 'KAWASAKI',
+        'HONDA MOTORCYCLES', 'ATHER', 'REVOLT', 'OLA', 'ELECTRIC'
+    }
+
+    # Vehicle class values
+    COMMON_VEHICLE_CLASSES: set = {
+        'MCWG', 'MCWOG', 'LMV', 'HMV', 'MGV', 'LGV',
+        '2W', '4W', 'M-CYCLE', 'MOTORCYCLE', 'CAR',
+        'SCOOTER', 'MOPED', 'TRANS', 'COMB', 'OMNI BUS'
+    }
+
+    # Fuel types
+    COMMON_FUEL_TYPES: set = {
+        'PETROL', 'DIESEL', 'CNG', 'LPG', 'ELECTRIC',
+        'PURE EV', 'BATTERY', 'HYBRID', 'BIO-DIESEL',
+        'E-RICKSHAW', 'BATTERY OPERATED'
+    }
+
+    # Company name patterns
+    COMPANY_SUFFIXES: set = {
+        'PVT LTD', 'PRIVATE LIMITED', 'LIMITED', 'LTD', 'PVT',
+        'COMPANY', 'CO', 'CORPORATION', 'CORP', 'INC', 'LLC',
+        'ENTERPRISES', 'MOTORS', 'INDUSTRIES', 'TRADING', 'SERVICES'
+    }
+
+    # Guardian label patterns
+    GUARDIAN_LABELS: list = ['S/o', 'D/o', 'W/o', 's/o', 'd/o', 'w/o', 'S/O', 'D/O', 'W/O']
+
+    # Address field
+    ADDRESS_MAX_LINES: int = 4  # Maximum lines to combine for address
+    ADDRESS_LABEL_DISTANCE: int = 200  # pixels
+
+    # Date validation
+    MIN_REGISTRATION_YEAR: int = 1950  # Earliest vehicle registration
+    MAX_REGISTRATION_YEAR: int = 2026  # Current year
+
+    # Spatial grouping
+    SAME_LINE_Y_THRESHOLD: int = 50  # Max vertical distance to consider words on same line

@@ -18,6 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from src.core.extractor import DrivingLicenseExtractor
+from src.core.rc_extractor import RCExtractor
 
 # Setup logging
 Path('logs').mkdir(exist_ok=True)
@@ -41,17 +42,32 @@ logger.addHandler(console_handler)
 MAX_FILE_SIZE_MB = 10
 ALLOWED_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.bmp', '.tiff', '.tif'}
 
-# Global extractor instance (initialized once on startup)
-extractor: Optional[DrivingLicenseExtractor] = None
+# Global extractor instances (initialized once on startup)
+dl_extractor: Optional[DrivingLicenseExtractor] = None
+rc_extractor: Optional[RCExtractor] = None
 
 
 class ExtractionResult(BaseModel):
-    """Response model for extraction results"""
+    """Response model for extraction results (supports both DL and RC)"""
     request_id: str
     worker_id: Optional[str] = None
+    doc_type: str = "DL"
+    # DL fields
     name: Optional[str] = None
     dob: Optional[str] = None
     driving_license_number: Optional[str] = None
+    # RC fields
+    registration_number: Optional[str] = None
+    date_of_registration: Optional[str] = None
+    registration_validity: Optional[str] = None
+    chassis_number: Optional[str] = None
+    engine_motor_number: Optional[str] = None
+    owner_name: Optional[str] = None
+    guardian_name: Optional[str] = None
+    address: Optional[str] = None
+    vehicle_class: Optional[str] = None
+    fuel_type: Optional[str] = None
+    # Common fields
     total_text_regions: int = 0
     preprocessing_method: Optional[str] = None
     processing_time: float = 0.0
@@ -63,38 +79,52 @@ class HealthResponse(BaseModel):
     """Response model for health check"""
     status: str
     extractor_ready: bool
+    dl_extractor_ready: bool = False
+    rc_extractor_ready: bool = False
     version: str = "1.0.0"
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Initialize extractor on startup, cleanup on shutdown"""
-    global extractor
+    """Initialize extractors on startup, cleanup on shutdown"""
+    global dl_extractor, rc_extractor
 
     logger.info("Initializing DrivingLicenseExtractor...")
     logger.info("This may take a moment as EasyOCR loads models...")
 
     try:
-        extractor = DrivingLicenseExtractor(
+        dl_extractor = DrivingLicenseExtractor(
             enable_visualization=False,
             save_preprocessing_steps=False
         )
-        logger.info("Extractor initialized successfully!")
+        logger.info("DL Extractor initialized successfully!")
     except Exception as e:
-        logger.error(f"Failed to initialize extractor: {e}")
+        logger.error(f"Failed to initialize DL extractor: {e}")
+        raise
+
+    logger.info("Initializing RCExtractor...")
+    try:
+        rc_extractor = RCExtractor(
+            enable_visualization=False,
+            save_preprocessing_steps=False
+        )
+        logger.info("RC Extractor initialized successfully!")
+    except Exception as e:
+        logger.error(f"Failed to initialize RC extractor: {e}")
         raise
 
     yield
 
     # Cleanup on shutdown
     logger.info("Shutting down API...")
-    extractor = None
+    dl_extractor = None
+    rc_extractor = None
 
 
 # Create FastAPI app
 app = FastAPI(
-    title="Driving License OCR API",
-    description="Extract Name, DOB, and DL Number from driving license images",
+    title="Document OCR API - DL & RC",
+    description="Extract information from Driving License and Registration Certificate images",
     version="1.0.0",
     lifespan=lifespan
 )
@@ -122,28 +152,37 @@ def validate_file(file: UploadFile) -> tuple[bool, Optional[str]]:
 @app.get("/health", response_model=HealthResponse)
 async def health_check():
     """Health check endpoint"""
+    dl_ready = dl_extractor is not None
+    rc_ready = rc_extractor is not None
     return HealthResponse(
-        status="healthy" if extractor else "unhealthy",
-        extractor_ready=extractor is not None
+        status="healthy" if (dl_ready and rc_ready) else "unhealthy",
+        extractor_ready=dl_ready and rc_ready,
+        dl_extractor_ready=dl_ready,
+        rc_extractor_ready=rc_ready
     )
 
 
 @app.post("/extract", response_model=ExtractionResult)
-async def extract_dl_info(file: UploadFile = File(...)):
+async def extract_doc_info(file: UploadFile = File(...), doc_type: str = "DL"):
     """
-    Extract information from a driving license image.
+    Extract information from a document image.
 
     - **file**: Image file (JPG, PNG, BMP, TIFF)
+    - **doc_type**: Document type - "DL" for Driving License, "RC" for Registration Certificate
 
-    Returns extracted Name, DOB, and DL Number.
+    Returns extracted fields based on document type.
     """
     request_id = str(uuid.uuid4())[:8]
     worker_id = str(os.getpid())
-    logger.info(f"[{request_id}] [Worker {worker_id}] Received extraction request: {file.filename}")
+    logger.info(f"[{request_id}] [Worker {worker_id}] Received {doc_type} extraction request: {file.filename}")
 
     # Check if extractor is ready
-    if extractor is None:
-        raise HTTPException(status_code=503, detail="Extractor not initialized")
+    if doc_type == "RC":
+        if rc_extractor is None:
+            raise HTTPException(status_code=503, detail="RC Extractor not initialized")
+    else:
+        if dl_extractor is None:
+            raise HTTPException(status_code=503, detail="DL Extractor not initialized")
 
     # Validate file
     is_valid, error_msg = validate_file(file)
@@ -181,36 +220,65 @@ async def extract_dl_info(file: UploadFile = File(...)):
             tmp_file.write(content)
             tmp_path = tmp_file.name
 
-        logger.info(f"[{request_id}] Processing image...")
+        logger.info(f"[{request_id}] Processing {doc_type} image...")
 
-        # Extract information
-        result = extractor.extract(tmp_path, try_multiple_psm=False)
+        # Extract information based on document type
+        if doc_type == "RC":
+            result = rc_extractor.extract(tmp_path)
+            structured = result.get('structured_fields', {})
 
-        # Get structured fields
-        structured = result.get('structured_fields', {})
+            logger.info(f"[{request_id}] RC Extraction complete: "
+                       f"regn={structured.get('registration_number')}, "
+                       f"owner={structured.get('owner_name')}")
 
-        logger.info(f"[{request_id}] Extraction complete: "
-                   f"name={structured.get('name')}, "
-                   f"dob={structured.get('dob')}, "
-                   f"dl={structured.get('driving_license_number')}")
+            return ExtractionResult(
+                request_id=request_id,
+                worker_id=worker_id,
+                doc_type="RC",
+                registration_number=structured.get('registration_number'),
+                date_of_registration=structured.get('date_of_registration'),
+                registration_validity=structured.get('registration_validity'),
+                chassis_number=structured.get('chassis_number'),
+                engine_motor_number=structured.get('engine_motor_number'),
+                owner_name=structured.get('owner_name'),
+                guardian_name=structured.get('guardian_name'),
+                address=structured.get('address'),
+                vehicle_class=structured.get('vehicle_class'),
+                fuel_type=structured.get('fuel_type'),
+                total_text_regions=result.get('total_text_regions', 0),
+                preprocessing_method=result.get('preprocessing_method'),
+                processing_time=result.get('processing_time', 0.0),
+                success=True
+            )
+        else:
+            # DL extraction
+            result = dl_extractor.extract(tmp_path, try_multiple_psm=False)
+            structured = result.get('structured_fields', {})
 
-        return ExtractionResult(
-            request_id=request_id,
-            worker_id=worker_id,
-            name=structured.get('name'),
-            dob=structured.get('dob'),
-            driving_license_number=structured.get('driving_license_number'),
-            total_text_regions=result.get('total_text_regions', 0),
-            preprocessing_method=result.get('preprocessing_method'),
-            processing_time=result.get('processing_time', 0.0),
-            success=True
-        )
+            logger.info(f"[{request_id}] DL Extraction complete: "
+                       f"name={structured.get('name')}, "
+                       f"dob={structured.get('dob')}, "
+                       f"dl={structured.get('driving_license_number')}")
+
+            return ExtractionResult(
+                request_id=request_id,
+                worker_id=worker_id,
+                doc_type="DL",
+                name=structured.get('name'),
+                dob=structured.get('dob'),
+                driving_license_number=structured.get('driving_license_number'),
+                total_text_regions=result.get('total_text_regions', 0),
+                preprocessing_method=result.get('preprocessing_method'),
+                processing_time=result.get('processing_time', 0.0),
+                success=True
+            )
 
     except Exception as e:
         logger.error(f"[{request_id}] Extraction failed: {e}", exc_info=True)
         return ExtractionResult(
             request_id=request_id,
             worker_id=worker_id,
+            doc_type=doc_type,
             success=False,
             error=str(e)
         )
@@ -225,11 +293,12 @@ async def extract_dl_info(file: UploadFile = File(...)):
 
 
 @app.post("/extract/batch")
-async def extract_batch(files: list[UploadFile] = File(...)):
+async def extract_batch(files: list[UploadFile] = File(...), doc_type: str = "DL"):
     """
-    Extract information from multiple driving license images.
+    Extract information from multiple document images.
 
     - **files**: List of image files
+    - **doc_type**: Document type - "DL" or "RC"
 
     Returns list of extraction results.
     """
@@ -237,11 +306,12 @@ async def extract_batch(files: list[UploadFile] = File(...)):
 
     for file in files:
         try:
-            result = await extract_dl_info(file)
+            result = await extract_doc_info(file, doc_type=doc_type)
             results.append(result)
         except HTTPException as e:
             results.append(ExtractionResult(
                 request_id=str(uuid.uuid4())[:8],
+                doc_type=doc_type,
                 success=False,
                 error=e.detail
             ))
