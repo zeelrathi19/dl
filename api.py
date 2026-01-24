@@ -67,6 +67,9 @@ class ExtractionResult(BaseModel):
     address: Optional[str] = None
     vehicle_class: Optional[str] = None
     fuel_type: Optional[str] = None
+    ownership: Optional[str] = None
+    emission_norms: Optional[str] = None
+    owner_serial: Optional[str] = None
     # Common fields
     total_text_regions: int = 0
     preprocessing_method: Optional[str] = None
@@ -245,6 +248,9 @@ async def extract_doc_info(file: UploadFile = File(...), doc_type: str = "DL"):
                 address=structured.get('address'),
                 vehicle_class=structured.get('vehicle_class'),
                 fuel_type=structured.get('fuel_type'),
+                ownership=structured.get('ownership'),
+                emission_norms=structured.get('emission_norms'),
+                owner_serial=structured.get('owner_serial'),
                 total_text_regions=result.get('total_text_regions', 0),
                 preprocessing_method=result.get('preprocessing_method'),
                 processing_time=result.get('processing_time', 0.0),

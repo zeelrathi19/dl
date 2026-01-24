@@ -271,7 +271,10 @@ def main():
                                     'guardian_name': result.get("guardian_name", "Not found"),
                                     'address': result.get("address", "Not found"),
                                     'vehicle_class': result.get("vehicle_class", "Not found"),
-                                    'fuel_type': result.get("fuel_type", "Not found")
+                                    'fuel_type': result.get("fuel_type", "Not found"),
+                                    'ownership': result.get("ownership", "Not found"),
+                                    'emission_norms': result.get("emission_norms", "Not found"),
+                                    'owner_serial': result.get("owner_serial", "Not found")
                                 }
 
                             # Save to CSV
@@ -386,6 +389,30 @@ def main():
                                 <div class="result-box">
                                     <div class="result-label">⛽ Fuel Type</div>
                                     <div class="result-value">{extracted_fields.get('fuel_type', 'Not found')}</div>
+                                </div>
+                                """, unsafe_allow_html=True)
+
+                                # Section 4: Additional Details
+                                st.markdown("#### 📋 Additional Details")
+
+                                st.markdown(f"""
+                                <div class="result-box">
+                                    <div class="result-label">🏢 Ownership</div>
+                                    <div class="result-value">{extracted_fields.get('ownership', 'Not found')}</div>
+                                </div>
+                                """, unsafe_allow_html=True)
+
+                                st.markdown(f"""
+                                <div class="result-box">
+                                    <div class="result-label">🌿 Emission Norms</div>
+                                    <div class="result-value">{extracted_fields.get('emission_norms', 'Not found')}</div>
+                                </div>
+                                """, unsafe_allow_html=True)
+
+                                st.markdown(f"""
+                                <div class="result-box">
+                                    <div class="result-label">#️⃣ Owner Serial</div>
+                                    <div class="result-value">{extracted_fields.get('owner_serial', 'Not found')}</div>
                                 </div>
                                 """, unsafe_allow_html=True)
 

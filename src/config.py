@@ -104,7 +104,7 @@ class RCExtractionConfig:
     REGN_NO_LABEL_DISTANCE: int = 200  # pixels (upscaled image)
 
     # Owner name extraction
-    OWNER_NAME_LABEL_DISTANCE: int = 150
+    OWNER_NAME_LABEL_DISTANCE: int = 250  # Increased to handle larger distance between label and value
     MIN_OWNER_NAME_LENGTH: int = 3
     MAX_OWNER_NAME_LENGTH: int = 100
     MIN_NAME_CONFIDENCE: int = 50
@@ -116,7 +116,7 @@ class RCExtractionConfig:
 
     # Chassis/Engine number
     CHASSIS_NUMBER_LENGTH_RANGE: tuple = (10, 20)  # Min/max characters
-    ENGINE_NUMBER_LENGTH_RANGE: tuple = (8, 25)
+    ENGINE_NUMBER_LENGTH_RANGE: tuple = (6, 25)  # Engine numbers can be as short as 6-7 chars
 
     # Common vehicle makes
     COMMON_VEHICLE_MAKES: set = {
@@ -131,7 +131,10 @@ class RCExtractionConfig:
     COMMON_VEHICLE_CLASSES: set = {
         'MCWG', 'MCWOG', 'LMV', 'HMV', 'MGV', 'LGV',
         '2W', '4W', 'M-CYCLE', 'MOTORCYCLE', 'CAR',
-        'SCOOTER', 'MOPED', 'TRANS', 'COMB', 'OMNI BUS'
+        'SCOOTER', 'MOPED', 'TRANS', 'COMB', 'OMNI BUS',
+        'MOTOR CAR', 'MOTORCAR', 'M CAR', 'MOTOR CYCLE',
+        'THREE WHEELER', '3W', 'AUTO', 'AUTO RICKSHAW',
+        'GOODS', 'PASSENGER', 'TAXI', 'TRUCK', 'BUS'
     }
 
     # Fuel types
