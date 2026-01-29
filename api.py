@@ -56,7 +56,7 @@ class ExtractionResult(BaseModel):
     name: Optional[str] = None
     dob: Optional[str] = None
     driving_license_number: Optional[str] = None
-    # RC fields
+    # RC Back Side fields
     registration_number: Optional[str] = None
     date_of_registration: Optional[str] = None
     registration_validity: Optional[str] = None
@@ -70,6 +70,20 @@ class ExtractionResult(BaseModel):
     ownership: Optional[str] = None
     emission_norms: Optional[str] = None
     owner_serial: Optional[str] = None
+    # RC Front Side fields (Form 23A)
+    makers_name: Optional[str] = None
+    model_name: Optional[str] = None
+    colour: Optional[str] = None
+    body_type: Optional[str] = None
+    seating_capacity: Optional[str] = None
+    manufacturing_date: Optional[str] = None
+    financier_name: Optional[str] = None
+    unladen_weight: Optional[str] = None
+    cubic_capacity: Optional[str] = None
+    horse_power: Optional[str] = None
+    wheel_base: Optional[str] = None
+    number_of_cylinders: Optional[str] = None
+    number_of_axles: Optional[str] = None
     # Common fields
     total_text_regions: int = 0
     preprocessing_method: Optional[str] = None
@@ -238,6 +252,7 @@ async def extract_doc_info(file: UploadFile = File(...), doc_type: str = "DL"):
                 request_id=request_id,
                 worker_id=worker_id,
                 doc_type="RC",
+                # Back Side fields
                 registration_number=structured.get('registration_number'),
                 date_of_registration=structured.get('date_of_registration'),
                 registration_validity=structured.get('registration_validity'),
@@ -251,6 +266,20 @@ async def extract_doc_info(file: UploadFile = File(...), doc_type: str = "DL"):
                 ownership=structured.get('ownership'),
                 emission_norms=structured.get('emission_norms'),
                 owner_serial=structured.get('owner_serial'),
+                # Front Side fields (Form 23A)
+                makers_name=structured.get('makers_name'),
+                model_name=structured.get('model_name'),
+                colour=structured.get('colour'),
+                body_type=structured.get('body_type'),
+                seating_capacity=structured.get('seating_capacity'),
+                manufacturing_date=structured.get('manufacturing_date'),
+                financier_name=structured.get('financier_name'),
+                unladen_weight=structured.get('unladen_weight'),
+                cubic_capacity=structured.get('cubic_capacity'),
+                horse_power=structured.get('horse_power'),
+                wheel_base=structured.get('wheel_base'),
+                number_of_cylinders=structured.get('number_of_cylinders'),
+                number_of_axles=structured.get('number_of_axles'),
                 total_text_regions=result.get('total_text_regions', 0),
                 preprocessing_method=result.get('preprocessing_method'),
                 processing_time=result.get('processing_time', 0.0),
@@ -323,6 +352,134 @@ async def extract_batch(files: list[UploadFile] = File(...), doc_type: str = "DL
             ))
 
     return {"results": results, "total": len(results)}
+
+
+@app.post("/extract/rc-multi", response_model=ExtractionResult)
+async def extract_rc_multi_images(files: list[UploadFile] = File(...)):
+    """
+    Extract information from multiple RC images (front and back side).
+
+    - **files**: List of RC image files (front and back side)
+
+    Returns combined extraction results from all images.
+    """
+    request_id = str(uuid.uuid4())[:8]
+    worker_id = str(os.getpid())
+    logger.info(f"[{request_id}] [Worker {worker_id}] Received multi-image RC extraction request: {len(files)} files")
+
+    if rc_extractor is None:
+        raise HTTPException(status_code=503, detail="RC Extractor not initialized")
+
+    if len(files) == 0:
+        raise HTTPException(status_code=400, detail="No files provided")
+
+    # Combined structured fields from all images
+    combined_fields = {}
+    total_text_regions = 0
+    total_processing_time = 0.0
+    preprocessing_methods = []
+
+    for idx, file in enumerate(files):
+        # Validate file
+        is_valid, error_msg = validate_file(file)
+        if not is_valid:
+            logger.warning(f"[{request_id}] File {idx+1} validation failed: {error_msg}")
+            continue
+
+        # Read file content
+        try:
+            content = await file.read()
+
+            # Check file size
+            file_size_mb = len(content) / (1024 * 1024)
+            if file_size_mb > MAX_FILE_SIZE_MB:
+                logger.warning(f"[{request_id}] File {idx+1} too large: {file_size_mb:.1f}MB")
+                continue
+
+            if len(content) == 0:
+                logger.warning(f"[{request_id}] File {idx+1} is empty")
+                continue
+
+        except Exception as e:
+            logger.error(f"[{request_id}] Error reading file {idx+1}: {e}")
+            continue
+
+        # Save to temp file and process
+        tmp_path = None
+        try:
+            suffix = Path(file.filename).suffix
+            with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp_file:
+                tmp_file.write(content)
+                tmp_path = tmp_file.name
+
+            logger.info(f"[{request_id}] Processing RC image {idx+1}: {file.filename}")
+
+            # Extract from this image
+            result = rc_extractor.extract(tmp_path)
+            structured = result.get('structured_fields', {})
+
+            # Merge fields - only update if value is not None/empty
+            for key, value in structured.items():
+                if value and (key not in combined_fields or not combined_fields[key]):
+                    combined_fields[key] = value
+
+            total_text_regions += result.get('total_text_regions', 0)
+            total_processing_time += result.get('processing_time', 0.0)
+            if result.get('preprocessing_method'):
+                preprocessing_methods.append(result.get('preprocessing_method'))
+
+        except Exception as e:
+            logger.error(f"[{request_id}] Error processing file {idx+1}: {e}")
+
+        finally:
+            if tmp_path and os.path.exists(tmp_path):
+                try:
+                    os.unlink(tmp_path)
+                except:
+                    pass
+
+    logger.info(f"[{request_id}] Multi-image RC extraction complete: "
+               f"regn={combined_fields.get('registration_number')}, "
+               f"owner={combined_fields.get('owner_name')}, "
+               f"maker={combined_fields.get('makers_name')}")
+
+    return ExtractionResult(
+        request_id=request_id,
+        worker_id=worker_id,
+        doc_type="RC",
+        # Back Side fields
+        registration_number=combined_fields.get('registration_number'),
+        date_of_registration=combined_fields.get('date_of_registration'),
+        registration_validity=combined_fields.get('registration_validity'),
+        chassis_number=combined_fields.get('chassis_number'),
+        engine_motor_number=combined_fields.get('engine_motor_number'),
+        owner_name=combined_fields.get('owner_name'),
+        guardian_name=combined_fields.get('guardian_name'),
+        address=combined_fields.get('address'),
+        vehicle_class=combined_fields.get('vehicle_class'),
+        fuel_type=combined_fields.get('fuel_type'),
+        ownership=combined_fields.get('ownership'),
+        emission_norms=combined_fields.get('emission_norms'),
+        owner_serial=combined_fields.get('owner_serial'),
+        # Front Side fields (Form 23A)
+        makers_name=combined_fields.get('makers_name'),
+        model_name=combined_fields.get('model_name'),
+        colour=combined_fields.get('colour'),
+        body_type=combined_fields.get('body_type'),
+        seating_capacity=combined_fields.get('seating_capacity'),
+        manufacturing_date=combined_fields.get('manufacturing_date'),
+        financier_name=combined_fields.get('financier_name'),
+        unladen_weight=combined_fields.get('unladen_weight'),
+        cubic_capacity=combined_fields.get('cubic_capacity'),
+        horse_power=combined_fields.get('horse_power'),
+        wheel_base=combined_fields.get('wheel_base'),
+        number_of_cylinders=combined_fields.get('number_of_cylinders'),
+        number_of_axles=combined_fields.get('number_of_axles'),
+        total_text_regions=total_text_regions,
+        preprocessing_method=', '.join(preprocessing_methods) if preprocessing_methods else None,
+        processing_time=total_processing_time,
+        success=True
+    )
 
 
 if __name__ == "__main__":

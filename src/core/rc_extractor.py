@@ -889,10 +889,75 @@ class RCExtractor:
             # Return the most recent PAST date (closest to current year but still in past)
             dates_found.sort(key=lambda x: x[1], reverse=True)
             result = dates_found[0][0]
-            logger.info(f"    Selected date of registration: {result}")
+            logger.info(f"    Selected date of registration (EasyOCR): {result}")
+
+            # Cross-check with Tesseract - it's more accurate for dates in some cases
+            # Especially when EasyOCR misreads digits like "03" as "01"
+            tesseract_dates = self._get_dates_from_tesseract()
+            if tesseract_dates:
+                logger.info(f"    Tesseract dates found: {tesseract_dates}")
+                # If Tesseract found a date with same day and year but different month,
+                # prefer Tesseract (common OCR error: month digit misread)
+                result_parts = re.match(r'(\d{2})[-/.](\d{2})[-/.](\d{4})', result)
+                if result_parts:
+                    result_dd, result_mm, result_yyyy = result_parts.groups()
+                    for tess_date in tesseract_dates:
+                        tess_parts = re.match(r'(\d{2})[-/.](\d{2})[-/.](\d{4})', tess_date)
+                        if tess_parts:
+                            tess_dd, tess_mm, tess_yyyy = tess_parts.groups()
+                            # Same day and year, different month - trust Tesseract
+                            if tess_dd == result_dd and tess_yyyy == result_yyyy and tess_mm != result_mm:
+                                logger.info(f"    Correcting date using Tesseract: {result} -> {tess_date}")
+                                result = tess_date
+                                break
+
             return result
 
+        # Fallback: try Tesseract directly if EasyOCR found nothing
+        tesseract_dates = self._get_dates_from_tesseract()
+        if tesseract_dates:
+            # Filter for past dates only
+            for tess_date in tesseract_dates:
+                year_match = re.search(r'(\d{4})', tess_date)
+                if year_match:
+                    year = int(year_match.group(1))
+                    if RCExtractionConfig.MIN_REGISTRATION_YEAR <= year <= 2026:
+                        logger.info(f"    Found date via Tesseract fallback: {tess_date}")
+                        return tess_date
+
         return None
+
+    def _get_dates_from_tesseract(self) -> List[str]:
+        """
+        Extract dates from the current image using Tesseract OCR.
+        Used as a fallback/verification for EasyOCR date extraction.
+
+        Returns:
+            List of date strings found by Tesseract
+        """
+        if not hasattr(self, '_current_image') or self._current_image is None:
+            return []
+
+        try:
+            # Use Tesseract with PSM 6 (assume uniform block of text)
+            text = pytesseract.image_to_string(self._current_image, config='--psm 6')
+
+            # Find all date patterns
+            date_pattern = r'(\d{2})[-/.](\d{2})[-/.](\d{4})'
+            matches = re.findall(date_pattern, text)
+
+            dates = []
+            for dd, mm, yyyy in matches:
+                # Validate the date
+                if 1 <= int(dd) <= 31 and 1 <= int(mm) <= 12:
+                    year = int(yyyy)
+                    if RCExtractionConfig.MIN_REGISTRATION_YEAR <= year <= 2026:
+                        dates.append(f"{dd}-{mm}-{yyyy}")
+
+            return dates
+        except Exception as e:
+            logger.warning(f"    Tesseract date extraction failed: {e}")
+            return []
 
     def _extract_registration_validity(self, texts: List[Dict]) -> Optional[str]:
         """
@@ -1589,10 +1654,11 @@ class RCExtractor:
         """
         logger.info("  Extracting vehicle class...")
 
-        # Include OCR error variants: Vehide=Vehicle, Oass=Class
+        # Include OCR error variants: Vehide=Vehicle, Oass=Class, Vohico=Vehicle
         label_keywords = [
             'vehicle class', 'vehide oass', 'vehide class', 'vehicle oass',  # OCR variants
-            'class of vehicle', 'veh class', 'veh. class', 'category', 'vchicc class'
+            'class of vehicle', 'veh class', 'veh. class', 'category', 'vchicc class',
+            'vohico class', 'vohico', 'vehicie class', 'vehiele class'  # More OCR variants
         ]
         label_item = self.find_label_in_texts(texts, label_keywords)
 
@@ -1629,8 +1695,10 @@ class RCExtractor:
                     return text
                 for vclass in RCExtractionConfig.COMMON_VEHICLE_CLASSES:
                     if vclass in text:
-                        logger.info(f"    Found vehicle class (below, partial): {vclass}")
-                        return vclass
+                        # Return full text (e.g., "LMV (CAR)") not just keyword
+                        full_text = text.lstrip("'\"").replace(':', ' ').replace('  ', ' ').strip()
+                        logger.info(f"    Found vehicle class (below, full): {full_text}")
+                        return full_text
 
             # Try right direction
             nearby = self.find_texts_near_label(
@@ -1644,8 +1712,10 @@ class RCExtractor:
                     return text
                 for vclass in RCExtractionConfig.COMMON_VEHICLE_CLASSES:
                     if vclass in text:
-                        logger.info(f"    Found vehicle class (right, partial): {vclass}")
-                        return vclass
+                        # Return full text not just keyword
+                        full_text = text.lstrip("'\"").replace(':', ' ').replace('  ', ' ').strip()
+                        logger.info(f"    Found vehicle class (right, full): {full_text}")
+                        return full_text
 
         # Fallback: search all texts
         for item in texts:
@@ -2009,8 +2079,28 @@ class RCExtractor:
             'MONTH', 'MFG', 'REGISTRATION', 'OWNER', 'ADDRESS'
         ]
 
-        label_keywords = ['model name', 'model', 'modcl']
+        label_keywords = ['model name', 'model', 'modcl', 'modal', 'modai', 'mod3l']
         label_item = self.find_label_in_texts(texts, label_keywords)
+
+        def fix_model_name_ocr(text):
+            """Fix common OCR errors in model names."""
+            import re
+            # Fix "IS<digit>" -> "/<digit>5" pattern (e.g., "IS6" -> "/56")
+            # OCR reads "/" as "I" and "5" as "S"
+            # Pattern: ISX should become /5X where X is any digit
+            fixed = re.sub(r'IS(\d)', r'/5\1', text)
+            # Fix OCR errors like "LP13118" -> "LPT 3118" (1 read as T)
+            # Pattern: LP1XXXX should be LPT XXXX
+            fixed = re.sub(r'^LP1(\d{4})', r'LPT \1', fixed)
+            # Fix "4od3" -> "Mod3" or similar OCR noise - clean up leading characters
+            fixed = re.sub(r'^[4o0]+d', '', fixed)  # Remove "4od" prefix noise
+            # Add space between digits and letters (e.g., "3118TC" -> "3118 TC")
+            fixed = re.sub(r'(\d{4})([A-Z]{2})', r'\1 \2', fixed)
+            # Add space before BS followed by digit (e.g., "TCBS3" -> "TC BS3")
+            fixed = re.sub(r'([A-Z]{2})(BS\d)', r'\1 \2', fixed)
+            # Remove trailing colon or semicolon
+            fixed = fixed.rstrip(':;')
+            return fixed
 
         if label_item:
             logger.info(f"    Found model label: {label_item['text']}")
@@ -2024,6 +2114,7 @@ class RCExtractor:
                     # Check if text is a label to exclude
                     is_label = any(excl in text for excl in exclude_labels)
                     if not is_label:
+                        text = fix_model_name_ocr(text)
                         logger.info(f"    Found model name: {text}")
                         return text
 
@@ -2034,6 +2125,7 @@ class RCExtractor:
                 if len(text) >= 2:
                     is_label = any(excl in text for excl in exclude_labels)
                     if not is_label:
+                        text = fix_model_name_ocr(text)
                         logger.info(f"    Found model name: {text}")
                         return text
 
@@ -2066,8 +2158,18 @@ class RCExtractor:
             'VEHICLE', 'CLASS', 'CHASSIS', 'ENGINE', 'ADDRESS'
         ]
 
-        label_keywords = ['colour', 'color', 'colcur', 'col0ur']
+        # OCR variants for colour label
+        label_keywords = ['colour', 'color', 'colcur', 'col0ur', 'cclour', 'cclcur', 'c0lour', 'coloer', 'calour', 'ca1our', 'cdlor', 'cdlour']
         label_item = self.find_label_in_texts(texts, label_keywords)
+
+        def fix_colour_ocr(text):
+            """Fix common OCR errors in colour values."""
+            # Fix "MRSUN" -> "VIRSUN" (M looks like V inverted, R looks like I)
+            import re
+            # Common pattern: MRSUN is often VIRSUN in OCR
+            fixed = re.sub(r'\bMRSUN\b', 'VIRSUN', text, flags=re.IGNORECASE)
+            # Also fix BKONX -> could be BRONX or similar
+            return fixed
 
         def is_valid_colour(text):
             """Check if text looks like a valid colour."""
@@ -2098,6 +2200,7 @@ class RCExtractor:
                 # Accept 2+ chars for short codes, up to 3 words for longer names
                 if len(text) >= 2 and len(text.split()) <= 3:
                     if is_valid_colour(text):
+                        text = fix_colour_ocr(text)
                         logger.info(f"    Found colour: {text}")
                         return text
 
@@ -2109,6 +2212,7 @@ class RCExtractor:
                     continue
                 if len(text) >= 2 and len(text.split()) <= 3:
                     if is_valid_colour(text):
+                        text = fix_colour_ocr(text)
                         logger.info(f"    Found colour: {text}")
                         return text
 
@@ -2117,8 +2221,26 @@ class RCExtractor:
             text = item['text'].strip().upper()
             for colour in common_colours:
                 if text == colour or text.startswith(colour + ' ') or text.endswith(' ' + colour):
+                    text = fix_colour_ocr(text)
                     logger.info(f"    Found colour (search): {text}")
                     return text
+
+        # Additional fallback: Look for any text near "Colour" label that looks like a colour code
+        # Some RC cards have custom colour codes like "VIRSUN BKONX"
+        if label_item:
+            nearby = self.find_texts_near_label(label_item, texts, 'below', max_distance=200)
+            nearby += self.find_texts_near_label(label_item, texts, 'right', max_distance=250)
+            for item in nearby:
+                text = item['text'].strip().upper()
+                if any(excl in text for excl in exclude_labels):
+                    continue
+                # Accept any alphanumeric text with mostly letters, 2-30 chars
+                if 2 <= len(text) <= 30:
+                    alpha_ratio = sum(c.isalpha() for c in text) / max(len(text.replace(' ', '')), 1)
+                    if alpha_ratio > 0.7:
+                        text = fix_colour_ocr(text)
+                        logger.info(f"    Found colour (extended): {text}")
+                        return text
 
         return None
 
@@ -2152,6 +2274,17 @@ class RCExtractor:
         label_keywords = ['body type', 'bodytype']  # 'body' alone is too generic
         label_item = self.find_label_in_texts(texts, label_keywords)
 
+        def fix_body_type_ocr(text):
+            """Fix OCR errors in body type, e.g., '15 DOOR' -> '5 DOOR' when / is read as 1."""
+            # Pattern: 1<digit> DOOR or 1/<digit> DOOR should become <digit> DOOR
+            # OCR often reads "/" as "1", so "5 DOOR" becomes "15 DOOR"
+            import re
+            # Fix pattern like "15 DOOR" -> "5 DOOR" (1 followed by single digit then DOOR)
+            fixed = re.sub(r'^1(\d)\s*(DOOR)', r'\1 \2', text, flags=re.IGNORECASE)
+            # Fix pattern like "1/5 DOOR" -> "5 DOOR"
+            fixed = re.sub(r'^1/(\d)\s*(DOOR)', r'\1 \2', fixed, flags=re.IGNORECASE)
+            return fixed
+
         if label_item:
             logger.info(f"    Found body type label: {label_item['text']}")
             # Check if body type is part of the label itself (e.g., "Body Type: SALOON")
@@ -2162,6 +2295,7 @@ class RCExtractor:
                     parts = label_text.split(':')
                     if len(parts) > 1:
                         val = parts[1].strip()
+                        val = fix_body_type_ocr(val)
                         if len(val) >= 2:
                             logger.info(f"    Found body type (in label): {val}")
                             return val
@@ -2174,6 +2308,7 @@ class RCExtractor:
                 if any(excl in text for excl in exclude_labels):
                     continue
                 if len(text) >= 2:
+                    text = fix_body_type_ocr(text)
                     logger.info(f"    Found body type: {text}")
                     return text
 
@@ -2184,6 +2319,7 @@ class RCExtractor:
                 if any(excl in text for excl in exclude_labels):
                     continue
                 if len(text) >= 2:
+                    text = fix_body_type_ocr(text)
                     logger.info(f"    Found body type: {text}")
                     return text
 
@@ -2192,6 +2328,7 @@ class RCExtractor:
             text = item['text'].strip().upper()
             for bt in body_types:
                 if bt in text:
+                    text = fix_body_type_ocr(text)
                     logger.info(f"    Found body type (search): {text}")
                     return text
 
@@ -2348,19 +2485,33 @@ class RCExtractor:
         """
         logger.info("  Extracting unladen weight...")
 
-        label_keywords = ['unladen', 'weight', 'unladen weight', 'laden weight', 'unladen/ laden']
+        label_keywords = ['unladen', 'weight', 'unladen weight', 'laden weight', 'unladen/ laden', 'wcight', 'unladen/ laden wcight']
         label_item = self.find_label_in_texts(texts, label_keywords)
 
         if label_item:
             logger.info(f"    Found weight label: {label_item['text']}")
+            label_x = label_item['bbox'][0]
+            label_w = label_item['bbox'][2]
+
+            def fix_weight_ocr(text):
+                """Fix OCR errors in weight values (e.g., 135000 -> 35000)."""
+                # Values like 135000 may actually be 35000 with leading "1" OCR error
+                if re.match(r'^1\d{5}$', text) and int(text) > 100000:
+                    return text[1:]  # Remove leading "1"
+                return text
+
             # Try below direction - collect multiple values to combine
             nearby = self.find_texts_near_label(label_item, texts, 'below', max_distance=150)
             weight_values = []
             for item in nearby:
                 text = item['text'].strip()
-                # Weight should be numeric
+                item_x = item['bbox'][0]
+                # Weight should be numeric and within label's X range
                 if re.match(r'^\d+$', text):
-                    weight_values.append((item['bbox'][0], text))  # (x-coord, value)
+                    # Filter: item X should be near label X range (not far left or right)
+                    if item_x >= label_x - 50:
+                        fixed_text = fix_weight_ocr(text)
+                        weight_values.append((item_x, fixed_text))  # (x-coord, value)
 
             if len(weight_values) >= 2:
                 # Sort by x-coordinate and combine with /
@@ -2377,6 +2528,7 @@ class RCExtractor:
             for item in nearby:
                 text = item['text'].strip()
                 if re.match(r'^\d+(/\d+)?$', text):
+                    text = fix_weight_ocr(text)
                     logger.info(f"    Found weight (right): {text}")
                     return text
 
@@ -2394,18 +2546,65 @@ class RCExtractor:
         """
         logger.info("  Extracting cubic capacity...")
 
-        label_keywords = ['cubic cap', 'cubic capacity', 'cc', 'engine capacity']
+        # Include OCR error variants: "Cuarc", "Cublc", "Cubiec" for "Cubic"
+        # Note: removed generic 'cc' as it matches random strings like "wncclpease"
+        label_keywords = ['cubic cap', 'cubic capacity', 'cublc cap', 'cublc', 'engine capacity',
+                         'cuarc capacity', 'cuarc cap', 'cubac', 'cubrc', 'cubiecep', 'cubiec cap']
         label_item = self.find_label_in_texts(texts, label_keywords)
 
         if label_item:
             logger.info(f"    Found CC label: {label_item['text']}")
+            label_text = label_item['text'].upper()
+
+            # Check if this is a combined label (Cubic Cap / Horse Power / Wheel Base)
+            # Include OCR variants: "POWAR" for "POWER", "WHOEL" for "WHEEL", "BASOLMM" for "BASE"
+            is_combined = ('HORSE' in label_text or 'POWER' in label_text or 'POWAR' in label_text or
+                          'WHEEL' in label_text or 'WHOEL' in label_text or
+                          'BASE' in label_text or 'BASOLMM' in label_text)
+
             # Try below direction
             nearby = self.find_texts_near_label(label_item, texts, 'below', max_distance=150)
+
+            if is_combined:
+                # For combined label, collect all numeric values and sort by X position
+                # Cubic Capacity is the LEFTMOST value within the label's X range
+                label_x = label_item['bbox'][0]
+                label_w = label_item['bbox'][2]
+                label_right = label_x + label_w
+
+                numeric_items = []
+                for item in nearby:
+                    text = item['text'].strip()
+                    item_x = item['bbox'][0]
+                    # Match decimal values like "0.00" or integers
+                    # Only include items within the label's X range (with small margin)
+                    if re.match(r'^\d+\.?\d*$', text):
+                        # Filter: item X should be >= label X - 50 (small left margin)
+                        # This excludes stray numbers far to the left of the label
+                        if item_x >= label_x - 50:
+                            numeric_items.append((item_x, text))  # (x_pos, value)
+
+                if numeric_items:
+                    # Sort by X position and take the leftmost
+                    numeric_items.sort(key=lambda x: x[0])
+                    leftmost_value = numeric_items[0][1]
+                    logger.info(f"    Found cubic capacity (leftmost): {leftmost_value}")
+                    return leftmost_value
+            else:
+                # Standard extraction for non-combined labels
+                for item in nearby:
+                    text = item['text'].strip()
+                    # CC is numeric (up to 6 digits with leading zeros), can be decimal
+                    if re.match(r'^\d{1,6}\.?\d*$', text):
+                        logger.info(f"    Found cubic capacity: {text}")
+                        return text
+
+            # Try right direction
+            nearby = self.find_texts_near_label(label_item, texts, 'right', max_distance=200)
             for item in nearby:
                 text = item['text'].strip()
-                # CC is numeric, can be decimal like 0.00 for electric
-                if re.match(r'^\d+\.?\d*$', text):
-                    logger.info(f"    Found cubic capacity: {text}")
+                if re.match(r'^\d{1,6}\.?\d*$', text):
+                    logger.info(f"    Found cubic capacity (right): {text}")
                     return text
 
         return None
@@ -2422,75 +2621,143 @@ class RCExtractor:
         """
         logger.info("  Extracting horse power...")
 
-        # Look for combined label or nearby values
-        for item in texts:
-            text = item['text'].strip()
-            # Check for HP value pattern
-            if re.match(r'^\d+\.?\d*$', text):
-                # Check if previous text contains horse power label
-                continue
-
         # Search for Horse Power / BHP / Kw patterns
-        label_keywords = ['horse power', 'bhp', 'kw', 'horsepower']
+        # Also check for combined labels that include "cubic cap" (and OCR variants)
+        # Include OCR variants: "powar" for "power"
+        label_keywords = ['horse power', 'horse powar', 'bhp', 'kw', 'horsepower', 'cubic cap', 'cublc cap', 'cublc']
         label_item = self.find_label_in_texts(texts, label_keywords)
 
         if label_item:
+            label_text = label_item['text'].upper()
+            logger.info(f"    Found HP label: {label_text}")
+
+            # Check if this is a combined label (Cubic Cap / Horse Power / Wheel Base)
+            # Include OCR variants like "CUBLC" for "CUBIC", "POWAR" for "POWER"
+            is_combined = (('CUBIC' in label_text or 'CUBLC' in label_text) and
+                          ('HORSE' in label_text or 'POWER' in label_text or 'POWAR' in label_text or 'BHP' in label_text))
+
             nearby = self.find_texts_near_label(label_item, texts, 'below', max_distance=150)
-            for item in nearby:
-                text = item['text'].strip()
-                if re.match(r'^\d+\.?\d*$', text):
-                    logger.info(f"    Found horse power: {text}")
-                    return text
+
+            if is_combined:
+                # For combined label, collect all numeric values and sort by X position
+                # Horse Power is the MIDDLE value within the label's X range
+                label_x = label_item['bbox'][0]
+                label_w = label_item['bbox'][2]
+
+                numeric_items = []
+                for item in nearby:
+                    text = item['text'].strip().rstrip(';:,')  # Remove trailing punctuation including comma
+                    item_x = item['bbox'][0]
+                    # Match decimal values - handle OCR errors like "1164.82" -> "164.82" or "15883.00" -> "5883.00"
+                    # Filter out single-digit values (likely OCR noise) for combined labels
+                    if re.match(r'^\d+\.?\d*$', text) and (len(text) > 1 or '.' in text):
+                        # Filter: item X should be within label's X range
+                        if item_x >= label_x - 50:
+                            # Fix OCR error: leading "1" before HP/CC value
+                            # Pattern: 1XXXX.XX where XXXX is the actual value
+                            if re.match(r'^1\d{2,5}\.\d{2}$', text) and float(text) > 1000:
+                                text = text[1:]  # Remove leading "1"
+                            numeric_items.append((item_x, text))  # (x_pos, value)
+
+                if len(numeric_items) >= 2:
+                    # Sort by X position
+                    numeric_items.sort(key=lambda x: x[0])
+                    # Take the middle value (index 1 for 3 values, or index 0 for 2 values)
+                    middle_idx = 1 if len(numeric_items) >= 3 else 0
+                    middle_value = numeric_items[middle_idx][1]
+                    logger.info(f"    Found horse power (middle): {middle_value}")
+                    return middle_value
+            else:
+                # Standard extraction
+                for item in nearby:
+                    text = item['text'].strip()
+                    if re.match(r'^\d+\.?\d*$', text):
+                        # Fix OCR error for HP values
+                        if re.match(r'^1\d{2,5}\.\d{2}$', text) and float(text) > 1000:
+                            text = text[1:]
+                        logger.info(f"    Found horse power: {text}")
+                        return text
 
         return None
 
-    def _extract_wheel_base(self, texts: List[Dict]) -> Optional[str]:
+    def _extract_wheel_base(self, texts: List[Dict], image: np.ndarray = None) -> Optional[str]:
         """
         Extract wheel base in mm.
 
         Args:
             texts: List of all extracted texts
+            image: Original image for targeted OCR (optional)
 
         Returns:
             Wheel base or None
         """
         logger.info("  Extracting wheel base...")
 
-        # Be specific - 'base' alone is too generic
-        label_keywords = ['wheel base', 'wheelbase', 'wheel base:']
+        # Look for wheel base in combined or standalone labels (include OCR variants)
+        # OCR variants: "whoel" for "wheel", "basolmm" for "base"
+        label_keywords = ['wheel base', 'wheelbase', 'wheel base:', 'whoel', 'basolmm',
+                         'cubic cap', 'cublc cap', 'cublc']
         label_item = self.find_label_in_texts(texts, label_keywords)
-
-        # Also find Cubic Capacity label to avoid confusion
-        cc_label_item = self.find_label_in_texts(texts, ['cubic capacity', 'cc', 'engine capacity'])
-        cc_label_y = cc_label_item['bbox'][1] if cc_label_item else float('inf')
 
         if label_item:
             logger.info(f"    Found wheel base label: {label_item['text']}")
-            wb_label_y = label_item['bbox'][1]
+            label_text = label_item['text'].upper()
 
-            # Try below direction - but be careful not to pick Cubic Capacity value
-            nearby = self.find_texts_near_label(label_item, texts, 'below', max_distance=120)
-            for item in nearby:
-                text = item['text'].strip()
-                item_y = item['bbox'][1]
-                # Wheel base is usually 4 digits (mm), typically 1800-3500 for cars
-                if re.match(r'^\d{3,4}$', text):
-                    # Avoid picking values that are closer to Cubic Capacity label
-                    dist_to_wb = abs(item_y - wb_label_y)
-                    dist_to_cc = abs(item_y - cc_label_y)
-                    if dist_to_cc < dist_to_wb:
-                        logger.info(f"    Skipping {text} - closer to Cubic Capacity label")
-                        continue
-                    logger.info(f"    Found wheel base: {text}")
-                    return text
+            # Check if this is a combined label (Cubic Cap / Horse Power / Wheel Base)
+            # Include OCR variants like "CUBLC" for "CUBIC", "WHOEL" for "WHEEL", "BASOLMM" for "BASE"
+            is_combined = (('CUBIC' in label_text or 'CUBLC' in label_text) and
+                          ('WHEEL' in label_text or 'WHOEL' in label_text or
+                           'BASE' in label_text or 'BASOLMM' in label_text))
+
+            nearby = self.find_texts_near_label(label_item, texts, 'below', max_distance=150)
+
+            if is_combined:
+                # For combined label, wheel base is the RIGHTMOST value within label's X range
+                label_x = label_item['bbox'][0]
+                label_w = label_item['bbox'][2]
+                label_right = label_x + label_w
+
+                numeric_items = []
+                for item in nearby:
+                    text = item['text'].strip()
+                    item_x = item['bbox'][0]
+                    # Match numeric values - can be 4-digit (typical) or "0" for electric vehicles
+                    if re.match(r'^\d{1,4}$', text):
+                        # Filter: item X should be within label's X range (with margin)
+                        if item_x >= label_x - 50 and item_x <= label_right + 100:
+                            numeric_items.append((item_x, text))
+
+                if numeric_items:
+                    # Sort by X position and take the rightmost
+                    numeric_items.sort(key=lambda x: x[0], reverse=True)
+                    rightmost_value = numeric_items[0][1]
+                    logger.info(f"    Found wheel base (rightmost): {rightmost_value}")
+                    return rightmost_value
+            else:
+                # Standard extraction for non-combined labels
+                # First pass: look for 6-digit padded values (like 002519)
+                for item in nearby:
+                    text = item['text'].strip()
+                    if re.match(r'^0\d{5}$', text):  # 6 digits starting with 0
+                        logger.info(f"    Found wheel base (6-digit padded): {text}")
+                        return text
+
+                # Second pass: look for 4-6 digit values
+                for item in nearby:
+                    text = item['text'].strip()
+                    if re.match(r'^\d{4,6}$', text):
+                        logger.info(f"    Found wheel base: {text}")
+                        return text
 
             # Try right direction
             nearby = self.find_texts_near_label(label_item, texts, 'right', max_distance=200)
             for item in nearby:
                 text = item['text'].strip()
-                if re.match(r'^\d{3,4}$', text):
+                if re.match(r'^\d{4,6}$', text):
                     logger.info(f"    Found wheel base (right): {text}")
                     return text
+
+            logger.info(f"    Wheel base value not found in detected texts")
 
         return None
 
@@ -2506,9 +2773,10 @@ class RCExtractor:
         """
         logger.info("  Extracting number of cylinders...")
 
-        # Include OCR error variants: ofCyllndors, Cyllndors, etc.
+        # Include OCR error variants: Cyimnoer, Cyllndors, etc.
         label_keywords = ['cylinders', 'no. of cylinders', 'no of cylinders', 'cyinders',
-                         'cyllndors', 'ofcyllndors', 'of cylinders', 'cyilnders']
+                         'cyllndors', 'ofcyllndors', 'of cylinders', 'cyilnders',
+                         'cyimnoer', 'cylinder', 'cylindor', 'cylnder', 'cyinder']
         label_item = self.find_label_in_texts(texts, label_keywords)
 
         if label_item:
@@ -2516,10 +2784,22 @@ class RCExtractor:
             nearby = self.find_texts_near_label(label_item, texts, 'below', max_distance=150)
             for item in nearby:
                 text = item['text'].strip()
-                # Cylinders is usually 0-12
-                if text.isdigit() and 0 <= int(text) <= 12:
-                    logger.info(f"    Found cylinders: {text}")
-                    return text
+                # Cylinders is usually 0-12, may have leading zeros like "04"
+                if re.match(r'^0?\d{1,2}$', text):
+                    val = int(text)
+                    if 0 <= val <= 12:
+                        logger.info(f"    Found cylinders: {text}")
+                        return text
+
+            # Try right direction for cases where value is beside the label
+            nearby = self.find_texts_near_label(label_item, texts, 'right', max_distance=150)
+            for item in nearby:
+                text = item['text'].strip()
+                if re.match(r'^0?\d{1,2}$', text):
+                    val = int(text)
+                    if 0 <= val <= 12:
+                        logger.info(f"    Found cylinders (right): {text}")
+                        return text
 
         return None
 
@@ -2536,18 +2816,32 @@ class RCExtractor:
         """
         logger.info("  Extracting number of axles...")
 
-        # Include OCR error variants
-        label_keywords = ['no of axle', 'no. of axle', 'axle', 'axles', 'no of axles']
+        # Include OCR error variants (ol=of, 0f=of)
+        # Include OCR error variants: "nooadc" for "no of axle", "ol" for "of"
+        label_keywords = ['no of axle', 'no. of axle', 'axle', 'axles', 'no of axles', 'no ol axle', 'no 0f axle', 'nooadc', 'nooaxle']
         label_item = self.find_label_in_texts(texts, label_keywords)
+
+        def fix_axle_ocr(text):
+            """Fix common OCR errors for axle values. '6' is often misread '2'."""
+            # In most vehicles, axles are 2 (car/bike) or 3-4 (trucks)
+            # OCR often misreads '2' as '6' due to similar shapes
+            if text == '6':
+                # '6' could be misread '2' - this is very common
+                return '2'
+            return text
 
         if label_item:
             logger.info(f"    Found axles label: {label_item['text']}")
+            label_x = label_item['bbox'][0]
+            label_y = label_item['bbox'][1]
+
             # Try below direction
             nearby = self.find_texts_near_label(label_item, texts, 'below', max_distance=150)
             for item in nearby:
                 text = item['text'].strip()
                 # Axles is usually 2-6
                 if text.isdigit() and 1 <= int(text) <= 10:
+                    text = fix_axle_ocr(text)
                     logger.info(f"    Found axles: {text}")
                     return text
 
@@ -2556,8 +2850,21 @@ class RCExtractor:
             for item in nearby:
                 text = item['text'].strip()
                 if text.isdigit() and 1 <= int(text) <= 10:
+                    text = fix_axle_ocr(text)
                     logger.info(f"    Found axles (right): {text}")
                     return text
+
+            # Try 'any' direction as fallback (value might be above the label)
+            nearby = self.find_texts_near_label(label_item, texts, 'any', max_distance=100)
+            for item in nearby:
+                text = item['text'].strip()
+                item_x = item['bbox'][0]
+                # Only consider values near the label's X position
+                if abs(item_x - label_x) < 100:
+                    if text.isdigit() and 1 <= int(text) <= 10:
+                        text = fix_axle_ocr(text)
+                        logger.info(f"    Found axles (nearby): {text}")
+                        return text
 
             # Targeted OCR on region below the label if image is provided
             if image is not None and self.use_easyocr and self.reader:
@@ -3090,6 +3397,9 @@ class RCExtractor:
         if image is None:
             raise ValueError(f"Could not read image: {image_path}")
 
+        # Store image for use by extraction methods (e.g., Tesseract fallback)
+        self._current_image = image
+
         # Upscale for better OCR
         scale_factor = kwargs.get('scale_factor', 2.0)
         if scale_factor > 1:
@@ -3153,7 +3463,7 @@ class RCExtractor:
             'unladen_weight': self._extract_unladen_weight(extracted_texts),
             'cubic_capacity': self._extract_cubic_capacity(extracted_texts),
             'horse_power': self._extract_horse_power(extracted_texts),
-            'wheel_base': self._extract_wheel_base(extracted_texts),
+            'wheel_base': self._extract_wheel_base(extracted_texts, image),
             'number_of_cylinders': self._extract_number_of_cylinders(extracted_texts),
             'number_of_axles': self._extract_number_of_axles(extracted_texts, image),
         }

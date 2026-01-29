@@ -160,6 +160,27 @@ def extract_from_api(uploaded_file, doc_type: str = 'DL', filename: str = None) 
     return response.json()
 
 
+def extract_rc_multi_from_api(uploaded_files: list) -> dict:
+    """Send multiple RC images to API for combined extraction"""
+    files = []
+    for uploaded_file in uploaded_files:
+        filename = getattr(uploaded_file, 'name', f"rc_{datetime.now().strftime('%Y%m%d_%H%M%S')}.jpg")
+        content_type = getattr(uploaded_file, 'type', 'image/jpeg')
+        uploaded_file.seek(0)
+        files.append(("files", (filename, uploaded_file.getvalue(), content_type)))
+
+    response = requests.post(
+        f"{API_URL}/extract/rc-multi",
+        files=files,
+        timeout=180  # Multiple images may take longer
+    )
+
+    if response.status_code != 200:
+        raise Exception(f"API Error: {response.text}")
+
+    return response.json()
+
+
 def main():
     # Title
     st.title("🪪 Document OCR Extractor")
@@ -198,14 +219,27 @@ def main():
     uploaded_file = None
     camera_image = None
 
+    # Track uploaded files
+    uploaded_files = []
+
     if input_method == "📁 Upload File":
-        # File uploader
+        # File uploader - multiple for RC, single for DL
         doc_label = "driving license" if doc_type == 'DL' else "registration certificate"
-        uploaded_file = st.file_uploader(
-            f"Choose a {doc_label} image",
-            type=['png', 'jpg', 'jpeg', 'bmp', 'tiff', 'tif'],
-            help="Supported formats: PNG, JPG, JPEG, BMP, TIFF"
-        )
+        if doc_type == 'RC':
+            uploaded_files = st.file_uploader(
+                f"Choose RC images (front & back side)",
+                type=['png', 'jpg', 'jpeg', 'bmp', 'tiff', 'tif'],
+                help="Upload both front and back side of RC for complete extraction",
+                accept_multiple_files=True
+            )
+        else:
+            single_file = st.file_uploader(
+                f"Choose a {doc_label} image",
+                type=['png', 'jpg', 'jpeg', 'bmp', 'tiff', 'tif'],
+                help="Supported formats: PNG, JPG, JPEG, BMP, TIFF"
+            )
+            if single_file:
+                uploaded_files = [single_file]
     else:
         # Camera input
         doc_label = "driving license" if doc_type == 'DL' else "registration certificate"
@@ -214,23 +248,36 @@ def main():
             help=f"Position the {doc_label} clearly in the frame"
         )
         if camera_image:
-            uploaded_file = camera_image  # Use same variable for processing
+            uploaded_files = [camera_image]
 
-    if uploaded_file is not None:
-        # Determine display filename for camera vs upload
-        display_filename = getattr(uploaded_file, 'name', None)
-        if display_filename is None or input_method == "📷 Camera":
-            display_filename = f"camera_{datetime.now().strftime('%Y%m%d_%H%M%S')}.jpg"
+    if uploaded_files:
+        # Handle single or multiple files
+        is_multi = len(uploaded_files) > 1
+
+        # Determine display filename
+        if is_multi:
+            display_filename = f"{len(uploaded_files)} RC images"
+        else:
+            uploaded_file = uploaded_files[0]
+            display_filename = getattr(uploaded_file, 'name', None)
+            if display_filename is None or input_method == "📷 Camera":
+                display_filename = f"camera_{datetime.now().strftime('%Y%m%d_%H%M%S')}.jpg"
 
         col1, col2 = st.columns([1, 1])
 
         with col1:
-            st.subheader("📸 Captured Image" if input_method == "📷 Camera" else "📸 Uploaded Image")
-            image = Image.open(uploaded_file)
-            st.image(image, use_container_width=True)
-
-            file_size_kb = uploaded_file.size / 1024
-            st.caption(f"📄 {display_filename} ({file_size_kb:.1f} KB)")
+            if is_multi:
+                st.subheader("📸 Uploaded Images")
+                for idx, uf in enumerate(uploaded_files):
+                    image = Image.open(uf)
+                    st.image(image, caption=f"Image {idx+1}: {uf.name}", use_container_width=True)
+                    uf.seek(0)  # Reset for later use
+            else:
+                st.subheader("📸 Captured Image" if input_method == "📷 Camera" else "📸 Uploaded Image")
+                image = Image.open(uploaded_files[0])
+                st.image(image, use_container_width=True)
+                file_size_kb = uploaded_files[0].size / 1024
+                st.caption(f"📄 {display_filename} ({file_size_kb:.1f} KB)")
 
         with col2:
             st.subheader("📋 Extraction Results")
@@ -238,11 +285,15 @@ def main():
             if st.button("🔍 Extract Information", type="primary"):
                 with st.spinner("Processing... Sending to API..."):
                     try:
-                        # Reset file pointer
-                        uploaded_file.seek(0)
-
-                        # Call API with document type
-                        result = extract_from_api(uploaded_file, doc_type=doc_type)
+                        # Call appropriate API based on single/multi file
+                        if is_multi and doc_type == 'RC':
+                            # Multi-image RC extraction
+                            result = extract_rc_multi_from_api(uploaded_files)
+                        else:
+                            # Single image extraction
+                            uploaded_file = uploaded_files[0]
+                            uploaded_file.seek(0)
+                            result = extract_from_api(uploaded_file, doc_type=doc_type)
 
                         if result.get("success"):
                             st.success("✅ Extraction Complete!")
@@ -262,6 +313,7 @@ def main():
                                 }
                             else:  # RC
                                 extracted_fields = {
+                                    # Back Side fields
                                     'registration_number': result.get("registration_number", "Not found"),
                                     'date_of_registration': result.get("date_of_registration", "Not found"),
                                     'registration_validity': result.get("registration_validity", "Not found"),
@@ -274,7 +326,21 @@ def main():
                                     'fuel_type': result.get("fuel_type", "Not found"),
                                     'ownership': result.get("ownership", "Not found"),
                                     'emission_norms': result.get("emission_norms", "Not found"),
-                                    'owner_serial': result.get("owner_serial", "Not found")
+                                    'owner_serial': result.get("owner_serial", "Not found"),
+                                    # Front Side fields (Form 23A)
+                                    'makers_name': result.get("makers_name", "Not found"),
+                                    'model_name': result.get("model_name", "Not found"),
+                                    'colour': result.get("colour", "Not found"),
+                                    'body_type': result.get("body_type", "Not found"),
+                                    'seating_capacity': result.get("seating_capacity", "Not found"),
+                                    'manufacturing_date': result.get("manufacturing_date", "Not found"),
+                                    'financier_name': result.get("financier_name", "Not found"),
+                                    'unladen_weight': result.get("unladen_weight", "Not found"),
+                                    'cubic_capacity': result.get("cubic_capacity", "Not found"),
+                                    'horse_power': result.get("horse_power", "Not found"),
+                                    'wheel_base': result.get("wheel_base", "Not found"),
+                                    'number_of_cylinders': result.get("number_of_cylinders", "Not found"),
+                                    'number_of_axles': result.get("number_of_axles", "Not found"),
                                 }
 
                             # Save to CSV
@@ -375,8 +441,22 @@ def main():
                                 </div>
                                 """, unsafe_allow_html=True)
 
-                                # Section 3: Vehicle Details
-                                st.markdown("#### 🚙 Vehicle Details")
+                                # Section 3: Vehicle Details (Front Side - Form 23A)
+                                st.markdown("#### 🚗 Vehicle Details (Front Side)")
+
+                                st.markdown(f"""
+                                <div class="result-box">
+                                    <div class="result-label">🏭 Maker's Name</div>
+                                    <div class="result-value">{extracted_fields.get('makers_name', 'Not found')}</div>
+                                </div>
+                                """, unsafe_allow_html=True)
+
+                                st.markdown(f"""
+                                <div class="result-box">
+                                    <div class="result-label">🚗 Model Name</div>
+                                    <div class="result-value">{extracted_fields.get('model_name', 'Not found')}</div>
+                                </div>
+                                """, unsafe_allow_html=True)
 
                                 st.markdown(f"""
                                 <div class="result-box">
@@ -387,13 +467,93 @@ def main():
 
                                 st.markdown(f"""
                                 <div class="result-box">
+                                    <div class="result-label">🎨 Colour</div>
+                                    <div class="result-value">{extracted_fields.get('colour', 'Not found')}</div>
+                                </div>
+                                """, unsafe_allow_html=True)
+
+                                st.markdown(f"""
+                                <div class="result-box">
+                                    <div class="result-label">🚐 Body Type</div>
+                                    <div class="result-value">{extracted_fields.get('body_type', 'Not found')}</div>
+                                </div>
+                                """, unsafe_allow_html=True)
+
+                                st.markdown(f"""
+                                <div class="result-box">
                                     <div class="result-label">⛽ Fuel Type</div>
                                     <div class="result-value">{extracted_fields.get('fuel_type', 'Not found')}</div>
                                 </div>
                                 """, unsafe_allow_html=True)
 
-                                # Section 4: Additional Details
+                                st.markdown(f"""
+                                <div class="result-box">
+                                    <div class="result-label">💺 Seating Capacity</div>
+                                    <div class="result-value">{extracted_fields.get('seating_capacity', 'Not found')}</div>
+                                </div>
+                                """, unsafe_allow_html=True)
+
+                                st.markdown(f"""
+                                <div class="result-box">
+                                    <div class="result-label">📅 Manufacturing Date</div>
+                                    <div class="result-value">{extracted_fields.get('manufacturing_date', 'Not found')}</div>
+                                </div>
+                                """, unsafe_allow_html=True)
+
+                                # Section 4: Technical Specifications
+                                st.markdown("#### 🔧 Technical Specifications")
+
+                                st.markdown(f"""
+                                <div class="result-box">
+                                    <div class="result-label">⚖️ Unladen/Laden Weight (Kg)</div>
+                                    <div class="result-value">{extracted_fields.get('unladen_weight', 'Not found')}</div>
+                                </div>
+                                """, unsafe_allow_html=True)
+
+                                st.markdown(f"""
+                                <div class="result-box">
+                                    <div class="result-label">🔩 Cubic Capacity (CC)</div>
+                                    <div class="result-value">{extracted_fields.get('cubic_capacity', 'Not found')}</div>
+                                </div>
+                                """, unsafe_allow_html=True)
+
+                                st.markdown(f"""
+                                <div class="result-box">
+                                    <div class="result-label">⚡ Horse Power</div>
+                                    <div class="result-value">{extracted_fields.get('horse_power', 'Not found')}</div>
+                                </div>
+                                """, unsafe_allow_html=True)
+
+                                st.markdown(f"""
+                                <div class="result-box">
+                                    <div class="result-label">📏 Wheel Base (mm)</div>
+                                    <div class="result-value">{extracted_fields.get('wheel_base', 'Not found')}</div>
+                                </div>
+                                """, unsafe_allow_html=True)
+
+                                st.markdown(f"""
+                                <div class="result-box">
+                                    <div class="result-label">🔢 No. of Cylinders</div>
+                                    <div class="result-value">{extracted_fields.get('number_of_cylinders', 'Not found')}</div>
+                                </div>
+                                """, unsafe_allow_html=True)
+
+                                st.markdown(f"""
+                                <div class="result-box">
+                                    <div class="result-label">🛞 No. of Axles</div>
+                                    <div class="result-value">{extracted_fields.get('number_of_axles', 'Not found')}</div>
+                                </div>
+                                """, unsafe_allow_html=True)
+
+                                # Section 5: Additional Details
                                 st.markdown("#### 📋 Additional Details")
+
+                                st.markdown(f"""
+                                <div class="result-box">
+                                    <div class="result-label">🏦 Financier Name</div>
+                                    <div class="result-value">{extracted_fields.get('financier_name', 'Not found')}</div>
+                                </div>
+                                """, unsafe_allow_html=True)
 
                                 st.markdown(f"""
                                 <div class="result-box">
@@ -447,18 +607,15 @@ def main():
             """)
         else:  # RC
             st.info("""
-            👆 Upload a registration certificate image to get started.
+            👆 Upload RC images (front & back side) to get started.
 
             **Supported formats:** PNG, JPG, JPEG, BMP, TIFF
 
-            **What this app does:**
-            - Sends image to backend API for OCR processing
-            - Extracts 10 fields from RC:
-              - Registration Number, Dates (Registration & Validity)
-              - Chassis & Engine Numbers
-              - Owner Name, Guardian Name, Address
-              - Vehicle Class, Fuel Type
-            - Works with smart card and paper RC formats
+            **Multi-image support:** Upload both front and back side of RC for complete extraction!
+
+            **What this app extracts:**
+            - **Back Side:** Registration Number, Dates, Chassis/Engine Numbers, Owner Info, Address, Vehicle Class, Fuel Type
+            - **Front Side:** Maker's Name, Model, Colour, Body Type, Seating Capacity, Weight, Cubic Capacity, Financier
             """)
 
     # Footer
